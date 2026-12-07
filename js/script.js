@@ -1,231 +1,7 @@
-/* ================= LOCAL DEMO AUTHENTICATION ================= */
+/* ================= LOCAL ACCOUNT AUTHENTICATION ================= */
 
 const DemoAuth = window.StudentPortalDemoAuth;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const loginForm = document.getElementById("loginForm");
-const loginMessage = document.getElementById("loginMessage");
-const rememberCheckbox = document.getElementById("remember");
-const emailInput = document.getElementById("email");
-const passwordInput = document.getElementById("password");
-const loginButton = document.getElementById("loginButton");
-const loginButtonText = document.getElementById("loginButtonText");
-
-function showAuthMessage(element, message, type) {
-    if (!element) return;
-    element.textContent = message;
-    element.className = "alert alert-" + type;
-}
-
-function displayLoginMessage(message, type = "danger") {
-    showAuthMessage(loginMessage, message, type);
-}
-
-let loginInProgress = false;
-
-if (loginForm && emailInput && passwordInput) {
-    loginForm.addEventListener("submit", async function(event) {
-        event.preventDefault();
-        if (loginInProgress) return;
-        let signInSucceeded = false;
-
-        const email = DemoAuth.normalizeEmail(emailInput.value);
-        const password = passwordInput.value;
-        emailInput.classList.remove("input-error", "input-success");
-        passwordInput.classList.remove("input-error", "input-success");
-        if (loginMessage) {
-            loginMessage.textContent = "";
-            loginMessage.className = "alert d-none";
-        }
-
-        if (!EMAIL_PATTERN.test(email)) {
-            emailInput.classList.add("input-error");
-            displayLoginMessage("Enter a valid email address.");
-            return;
-        }
-        if (password.length < 8) {
-            passwordInput.classList.add("input-error");
-            displayLoginMessage("Password must contain at least 8 characters.");
-            return;
-        }
-
-        loginInProgress = true;
-        if (loginButton) loginButton.disabled = true;
-        if (loginButtonText) loginButtonText.textContent = "Checking demo account...";
-
-        try {
-            const account = DemoAuth.findAccount(email);
-            const authType = "registered";
-            let authenticated = false;
-
-            if (account) {
-                const result = await DemoAuth.verifyPassword(email, password);
-                authenticated = result.ok;
-                if (result.code === "crypto-unavailable") {
-                    displayLoginMessage("This browser cannot verify demo accounts. Open the portal using a current browser on localhost.", "info");
-                }
-            }
-            if (!authenticated) {
-                if (!loginMessage || !loginMessage.classList.contains("alert-info")) {
-                    displayLoginMessage("Email or password not recognized. Check your details or register a demo account.");
-                }
-                return;
-            }
-
-            try {
-                sessionStorage.setItem("studentLoggedIn", "true");
-                sessionStorage.setItem("studentEmail", account.email);
-                sessionStorage.setItem("studentName", account.name);
-                sessionStorage.setItem("studentDemoAuthType", authType);
-            } catch (error) {
-                ["studentLoggedIn", "studentEmail", "studentName", "studentDemoAuthType"].forEach(function(key) {
-                    try {
-                        sessionStorage.removeItem(key);
-                    } catch (storageError) {
-                        // Session storage is unavailable in this browser.
-                    }
-                });
-                displayLoginMessage("This browser blocked the demo session. Allow browser session storage and try again.", "danger");
-                return;
-            }
-
-            if (rememberCheckbox && rememberCheckbox.checked) {
-                try {
-                    localStorage.setItem("rememberedEmail", account.email);
-                } catch (error) {
-                    // Session sign-in still works when the optional email preference cannot be saved.
-                }
-            } else {
-                try {
-                    localStorage.removeItem("rememberedEmail");
-                } catch (error) {
-                    // The remember-me preference is optional.
-                }
-            }
-
-            emailInput.classList.add("input-success");
-            passwordInput.classList.add("input-success");
-            // Success notification intentionally suppressed.
-            if (loginButtonText) loginButtonText.textContent = "Opening dashboard...";
-            signInSucceeded = true;
-            window.location.assign("dashboard.html");
-        } catch (error) {
-            displayLoginMessage("Could not read the local demo account. Check browser storage and try again.");
-        } finally {
-            if (!signInSucceeded) {
-                loginInProgress = false;
-                if (loginButton) loginButton.disabled = false;
-                if (loginButtonText) loginButtonText.textContent = "Sign in to dashboard";
-            }
-        }
-    });
-}
-
-/* Reset login UI when the browser restores this page from its back-forward cache. */
-window.addEventListener("pageshow", function() {
-    if (!document.getElementById("loginForm")) return;
-
-    loginInProgress = false;
-
-    if (loginButton) loginButton.disabled = false;
-    if (loginButtonText) loginButtonText.textContent = "Sign in to dashboard";
-
-    if (emailInput) emailInput.classList.remove("input-success");
-    if (passwordInput) passwordInput.classList.remove("input-success");
-});
-/* Registration keeps only a salted PBKDF2 verifier in local browser storage. */
-const registerForm = document.getElementById("registerForm");
-const registerMessage = document.getElementById("registerMessage");
-const registerNameInput = document.getElementById("registerName");
-const registerEmailInput = document.getElementById("registerEmail");
-const registerPasswordInput = document.getElementById("registerPassword");
-const confirmPasswordInput = document.getElementById("confirmPassword");
-const registerButton = document.getElementById("registerButton");
-const registerButtonText = document.getElementById("registerButtonText");
-let registrationInProgress = false;
-
-if (registerForm) {
-    registerForm.addEventListener("submit", async function(event) {
-        event.preventDefault();
-        if (registrationInProgress) return;
-
-        const name = registerNameInput.value.trim();
-        const email = DemoAuth.normalizeEmail(registerEmailInput.value);
-        const password = registerPasswordInput.value;
-        const confirmation = confirmPasswordInput.value;
-
-        if (name.length < 2 || name.length > 80) {
-            showAuthMessage(registerMessage, "Enter your name (2 to 80 characters).", "danger");
-            registerNameInput.focus();
-            return;
-        }
-        if (!EMAIL_PATTERN.test(email)) {
-            showAuthMessage(registerMessage, "Enter a valid email address.", "danger");
-            registerEmailInput.focus();
-            return;
-        }
-        if (password.length < 8) {
-            showAuthMessage(registerMessage, "Choose a password with at least 8 characters.", "danger");
-            registerPasswordInput.focus();
-            return;
-        }
-        if (password !== confirmation) {
-            showAuthMessage(registerMessage, "The passwords do not match. Check both password fields.", "danger");
-            confirmPasswordInput.focus();
-            return;
-        }
-
-        registrationInProgress = true;
-        if (registerButton) registerButton.disabled = true;
-        if (registerButtonText) registerButtonText.textContent = "Creating local account...";
-
-        try {
-            const result = await DemoAuth.registerAccount(name, email, password);
-            if (!result.ok) {
-                const messages = {
-                    "duplicate-email": "A demo account already uses this email. Return to sign in or use another email.",
-                    "crypto-unavailable": "Account creation needs Web Crypto. Open the portal in a current browser using localhost.",
-                    "storage-unavailable": "The browser could not save this demo account. Check available browser storage and try again.",
-                    "invalid-name": "Enter a name between 2 and 80 characters.",
-                    "invalid-email": "Enter a valid email address.",
-                    "weak-password": "Choose a password with at least 8 characters."
-                };
-                showAuthMessage(registerMessage, messages[result.code] || "Could not create the local demo account.", "danger");
-                return;
-            }
-
-            registerForm.reset();
-            showAuthMessage(registerMessage, "Account created on this browser. You can now sign in with this email and password.", "success");
-        } catch (error) {
-            showAuthMessage(registerMessage, "Could not create the local demo account. Check browser storage and try again.", "danger");
-        } finally {
-            registrationInProgress = false;
-            if (registerButton) registerButton.disabled = false;
-            if (registerButtonText) registerButtonText.textContent = "Create account";
-        }
-    });
-}
-
-/* ================= SHOW / HIDE PASSWORD ================= */
-
-const togglePassword = document.getElementById("togglePassword");
-if (togglePassword && passwordInput) {
-    togglePassword.addEventListener("click", function() {
-        const isVisible = passwordInput.type === "password";
-        passwordInput.type = isVisible ? "text" : "password";
-        togglePassword.textContent = isVisible ? "Hide" : "Show";
-        togglePassword.setAttribute("aria-label", isVisible ? "Hide password" : "Show password");
-    });
-}
-
-/* Email-based recovery is unavailable without a real email service. */
-const forgotPassword = document.getElementById("forgotPassword");
-if (forgotPassword) {
-    forgotPassword.addEventListener("click", function(event) {
-        event.preventDefault();
-        displayLoginMessage("Password recovery by email is unavailable in local demo mode. No reset email will be sent.", "info");
-    });
-}
 
 /* ================= DASHBOARD PROTECTION ================= */
 
@@ -275,8 +51,9 @@ function migrateAccountData(previousEmail, nextEmail) {
     keys.forEach(key => localStorage.removeItem(previousPrefix + key));
 }
 const hasRegisteredDemoSession =
-    currentDemoAuthType === "registered" &&
-    Boolean(DemoAuth.findAccount(currentDemoEmail));
+    currentDemoAuthType === "supabase" ||
+    (currentDemoAuthType === "registered" &&
+        Boolean(DemoAuth.findAccount(currentDemoEmail)));
 
 if (isDashboardPage && (
     sessionStorage.getItem("studentLoggedIn") !== "true" ||
@@ -286,13 +63,23 @@ if (isDashboardPage && (
 }
 /* ================= LOGOUT ================= */
 
-function logout() {
+async function logout() {
     if (!confirm("Are you sure you want to logout?")) return;
+
+    try {
+        if (window.StudentPortalAuth && currentDemoAuthType === "supabase") {
+            const result = await window.StudentPortalAuth.logout();
+            if (result && result.error) throw result.error;
+        }
+    } catch (error) {
+        console.error("Supabase sign-out failed:", error);
+        window.alert("Could not complete sign out. Check your connection and try again.");
+        return;
+    }
 
     ["studentLoggedIn", "studentEmail", "studentName", "studentDemoAuthType"].forEach(function(key) {
         sessionStorage.removeItem(key);
     });
-    localStorage.removeItem(getAccountStorageKey("section"));;
     window.location.href = "index.html";
 }
 
@@ -337,38 +124,24 @@ const defaultStudentData = {
 };
 
 function loadStudentData() {
-    try {
-        const savedData = JSON.parse(readAccountData("profile") || "null");
-        const profile = { ...defaultStudentData };
-        if (savedData && typeof savedData === "object" && !Array.isArray(savedData)) {
-            Object.keys(defaultStudentData).forEach(function(key) {
-                const value = savedData[key];
-                if (typeof value === "string") {
-                    profile[key] = value.trim();
-                }
-            });
-            if (!profile.name) profile.name = defaultStudentData.name;
-            if (!profile.department) profile.department = defaultStudentData.department;
-            if (!profile.semester) profile.semester = defaultStudentData.semester;
-            if (!profile.email) profile.email = defaultStudentData.email;
-        }
+    const source = window.studentPortalProfile;
 
-        const activeEmail = DemoAuth.normalizeEmail(sessionStorage.getItem("studentEmail"));
-        const activeName = sessionStorage.getItem("studentName");
-        const registeredAccount = DemoAuth.findAccount(activeEmail);
-        if (registeredAccount) {
-            profile.name = registeredAccount.name;
-            profile.email = registeredAccount.email;
-        } else if (sessionStorage.getItem("studentLoggedIn") === "true") {
-            if (activeName) profile.name = activeName;
-            if (activeEmail) profile.email = activeEmail;
-        }
-        return profile;
-    } catch (error) {
-        return { ...defaultStudentData };
+    if (!source || typeof source !== "object" || Array.isArray(source)) {
+        throw new Error("Verified Supabase student profile is unavailable.");
     }
-}
 
+    const profile = { ...defaultStudentData };
+
+    Object.keys(defaultStudentData).forEach(function(key) {
+        const value = source[key];
+
+        if (typeof value === "string") {
+            profile[key] = value.trim();
+        }
+    });
+
+    return profile;
+}
 const studentData = loadStudentData();
 
 function getStudentInitials(name) {
@@ -475,15 +248,21 @@ if (cancelProfileEdit && profileEditor) {
 }
 
 if (profileEditor) {
-    profileEditor.addEventListener("submit", function(event) {
+    profileEditor.addEventListener("submit", async function(event) {
         event.preventDefault();
         if (!profileEditor.reportValidity()) return;
+
+        const client = window.studentPortalSupabase;
+        if (!client) {
+            profileUpdateStatus.textContent = "The secure account service is unavailable. Refresh and try again.";
+            return;
+        }
 
         const updatedName = document.getElementById("editStudentName").value.trim();
         const updatedDepartment = document.getElementById("editStudentDepartment").value.trim();
         const updatedSemester = document.getElementById("editStudentSemester").value.trim();
-        const updatedEmail = DemoAuth.normalizeEmail(document.getElementById("editStudentEmail").value);
-        const optionalProfileFields = {
+        const updatedEmail = document.getElementById("editStudentEmail").value.trim().toLowerCase();
+        const fieldIds = {
             registerNumber: "editStudentRegisterNumber",
             dateOfBirth: "editStudentDateOfBirth",
             gender: "editStudentGender",
@@ -495,57 +274,123 @@ if (profileEditor) {
             guardianPhone: "editStudentGuardianPhone",
             interests: "editStudentInterests"
         };
-        const updatedOptionalFields = {};
-        Object.keys(optionalProfileFields).forEach(function(key) {
-            const input = document.getElementById(optionalProfileFields[key]);
-            updatedOptionalFields[key] = input ? input.value.trim() : "";
+        const optional = {};
+        Object.entries(fieldIds).forEach(([key, id]) => {
+            const input = document.getElementById(id);
+            optional[key] = input ? input.value.trim() : "";
         });
-        const previousStudentEmail = studentData.email;
-        const accountUpdate = DemoAuth.updateAccountProfile(previousStudentEmail, updatedName, updatedEmail);
 
-        if (!accountUpdate.ok) {
-            profileUpdateStatus.textContent = accountUpdate.code === "duplicate-email"
-                ? "That email belongs to another local demo account. Choose a different email."
-                : "The account could not be updated in browser storage. Try again.";
+        if (updatedName.length < 2 || updatedName.length > 80 || !EMAIL_PATTERN.test(updatedEmail)) {
+            profileUpdateStatus.textContent = "Enter a valid name and email address.";
             return;
         }
 
-        if (updatedEmail !== previousStudentEmail) {
-            try {
-                migrateAccountData(previousStudentEmail, updatedEmail);
-                activeStudentStorageEmail = updatedEmail;
-            } catch (error) {
-                DemoAuth.updateAccountProfile(updatedEmail, studentData.name, previousStudentEmail);
-                profileUpdateStatus.textContent = "Could not move this profile to the new email. No profile changes were saved.";
-                return;
-            }
+        const { data: sessionData, error: sessionError } = await client.auth.getSession();
+        if (sessionError || !sessionData.session) {
+            profileUpdateStatus.textContent = "Your session has expired. Please sign in again.";
+            window.location.replace("index.html");
+            return;
         }
+        const user = sessionData.session.user;
+        const payload = {
+            name: updatedName,
+            department: updatedDepartment,
+            semester: updatedSemester,
+            register_number: optional.registerNumber,
+            date_of_birth: optional.dateOfBirth || null,
+            gender: optional.gender,
+            phone: optional.phone,
+            section: optional.section,
+            academic_year: optional.academicYear,
+            address: optional.address,
+            guardian_name: optional.guardianName,
+            guardian_phone: optional.guardianPhone,
+            interests: optional.interests
+        };
 
-        studentData.name = updatedName;
-        studentData.department = updatedDepartment;
-        studentData.semester = updatedSemester;
-        studentData.email = updatedEmail;
-        Object.assign(studentData, updatedOptionalFields);
+        const saveButton = profileEditor.querySelector('button[type="submit"]');
+        if (saveButton) saveButton.disabled = true;
+        profileUpdateStatus.textContent = "Saving profile...";
+        let profileSaved = false;
+        let metadataSaved = false;
+        let emailChangeRequested = false;
+        const emailChanged = updatedEmail !== (user.email || "").toLowerCase();
+
+        const updatedProfileFields = {
+            name: updatedName,
+            department: updatedDepartment,
+            semester: updatedSemester,
+            registerNumber: optional.registerNumber,
+            dateOfBirth: optional.dateOfBirth,
+            gender: optional.gender,
+            phone: optional.phone,
+            section: optional.section,
+            academicYear: optional.academicYear,
+            address: optional.address,
+            guardianName: optional.guardianName,
+            guardianPhone: optional.guardianPhone,
+            interests: optional.interests
+        };
 
         try {
-            writeAccountData("profile", JSON.stringify(studentData));
-            if (localStorage.getItem("rememberedEmail")) {
-                localStorage.setItem("rememberedEmail", updatedEmail);
-            }
-        } catch (error) {
-            // Keep the current profile visible even when optional profile storage is blocked.
-        }
-        if (sessionStorage.getItem("studentLoggedIn") === "true") {
-            sessionStorage.setItem("studentEmail", updatedEmail);
-            sessionStorage.setItem("studentName", updatedName);
-        }
+            const { error: profileError } = await client
+                .from("student_profiles")
+                .update(payload)
+                .eq("id", user.id);
 
-        renderStudentProfile();
-        setProfileEditorOpen(false);
-        if (profileUpdateStatus) {
-            profileUpdateStatus.textContent = "Profile updated and saved on this device.";
+            if (profileError) throw profileError;
+            profileSaved = true;
+
+            const metadataResult = await client.auth.updateUser({
+                data: { full_name: updatedName }
+            });
+
+            if (metadataResult.error) throw metadataResult.error;
+            metadataSaved = true;
+
+            if (emailChanged) {
+                const emailResult = await client.auth.updateUser({
+                    email: updatedEmail
+                });
+
+                if (emailResult.error) throw emailResult.error;
+                emailChangeRequested = true;
+            }
+
+            Object.assign(studentData, updatedProfileFields);
+            renderStudentProfile();
+            setProfileEditorOpen(false);
+
+            profileUpdateStatus.textContent = emailChanged
+                ? "Profile saved. Check your new email address to confirm the email change."
+                : "Profile saved to your account.";
+
+            editProfileButton?.focus();
+
+        } catch (error) {
+            console.error("Profile update failed:", error);
+
+            if (profileSaved) {
+                Object.assign(studentData, updatedProfileFields);
+                renderStudentProfile();
+            }
+
+            const errorDetail = error.message || "Please try again.";
+
+            if (!profileSaved) {
+                profileUpdateStatus.textContent =
+                    "Profile could not be saved: " + errorDetail;
+            } else if (!metadataSaved) {
+                profileUpdateStatus.textContent =
+                    "Profile details were saved, but account name synchronization failed: " + errorDetail;
+            } else if (emailChanged && !emailChangeRequested) {
+                profileUpdateStatus.textContent =
+                    "Profile and account name were saved, but the email change could not be requested: " + errorDetail;
+            }
+
+        } finally {
+            if (saveButton) saveButton.disabled = false;
         }
-        editProfileButton?.focus();
     });
 }
 
@@ -655,25 +500,8 @@ if (savedSection && isDashboardPage) {
 /* ================= MARKS ================= */
 
 const defaultMarksData = [];
-
-function loadMarksData() {
-    try {
-        const saved = JSON.parse(readAccountData("marks") || "null");
-        if (!Array.isArray(saved)) return defaultMarksData.map(item => ({ ...item }));
-        return saved.filter(item =>
-            item && typeof item.subject === "string" && item.subject.trim() &&
-            Number.isFinite(Number(item.marks)) &&
-            Number(item.marks) >= 0 && Number(item.marks) <= 100
-        ).map(item => ({
-            subject: item.subject.trim().slice(0, 100),
-            marks: Number(item.marks)
-        }));
-    } catch (error) {
-        return defaultMarksData.map(item => ({ ...item }));
-    }
-}
-
-let marksData = loadMarksData();
+let marksData = [];
+let marksLoadError = false;
 
 function getGrade(marks) {
     if (marks >= 90) return "A+";
@@ -688,15 +516,6 @@ const marksAverageElement = document.getElementById("marksAverage");
 const marksEditorForm = document.getElementById("marksEditorForm");
 const toggleMarksEditor = document.getElementById("toggleMarksEditor");
 const marksEditorCard = document.querySelector("#marks .marks-editor-card");
-
-if (toggleMarksEditor && marksEditorCard) {
-    toggleMarksEditor.addEventListener("click", function() {
-        const opening = marksEditorCard.hidden;
-        marksEditorCard.hidden = !opening;
-        toggleMarksEditor.textContent = opening ? "Close Editor" : "Edit Marks";
-        if (opening && marksSubjectInput) marksSubjectInput.focus();
-    });
-}
 const marksEditIndex = document.getElementById("marksEditIndex");
 const marksSubjectInput = document.getElementById("marksSubjectInput");
 const marksValueInput = document.getElementById("marksValueInput");
@@ -704,41 +523,37 @@ const marksSaveButton = document.getElementById("marksSaveButton");
 const marksCancelButton = document.getElementById("marksCancelButton");
 const marksEditorMessage = document.getElementById("marksEditorMessage");
 
-function saveMarksData() {
-    try {
-        writeAccountData("marks", JSON.stringify(marksData));
-        return true;
-    } catch (error) {
-        if (marksEditorMessage) marksEditorMessage.textContent =
-            "Could not save to browser storage. Check browser storage settings.";
-        return false;
-    }
-}
+async function getMarksUser() {
+    const client = window.studentPortalSupabase;
+    if (!client) throw new Error("Supabase client is unavailable.");
 
-function resetMarksEditor() {
-    if (!marksEditorForm) return;
-    marksEditorForm.reset();
-    marksEditIndex.value = "";
-    marksSaveButton.textContent = "Add subject";
-    marksCancelButton.hidden = true;
+    const { data, error } = await client.auth.getSession();
+    if (error) throw error;
+    if (!data.session?.user) throw new Error("Your session has expired. Please sign in again.");
+
+    return { client, user: data.session.user };
 }
 
 function renderMarksTable() {
     if (!marksTableBody) return;
+
     marksTableBody.replaceChildren();
+
     if (!marksData.length) {
-        const emptyRow = document.createElement("tr");
-        const emptyCell = document.createElement("td");
-        emptyCell.colSpan = 4;
-        emptyCell.className = "text-center text-muted py-4";
-        emptyCell.textContent = "No marks added yet. Use Edit Marks to enter your results.";
-        emptyRow.appendChild(emptyCell);
-        marksTableBody.appendChild(emptyRow);
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 4;
+        cell.className = "text-center text-muted py-4";
+        cell.textContent = marksLoadError ? "Unable to load marks. Please refresh and try again." : "No marks added yet. Use Edit Marks to enter your results.";
+        row.appendChild(cell);
+        marksTableBody.appendChild(row);
     }
+
     let total = 0;
 
-    marksData.forEach(function(item, index) {
+    marksData.forEach(function(item) {
         total += item.marks;
+
         const row = document.createElement("tr");
 
         const subjectCell = document.createElement("td");
@@ -758,12 +573,14 @@ function renderMarksTable() {
         gradeCell.appendChild(gradePill);
 
         const actionsCell = document.createElement("td");
+
         const editButton = document.createElement("button");
         editButton.type = "button";
         editButton.className = "btn btn-sm btn-outline-primary me-2";
         editButton.textContent = "Edit";
+
         editButton.addEventListener("click", function() {
-            marksEditIndex.value = String(index);
+            marksEditIndex.value = item.id;
             marksSubjectInput.value = item.subject;
             marksValueInput.value = String(item.marks);
             marksSaveButton.textContent = "Save changes";
@@ -776,18 +593,39 @@ function renderMarksTable() {
         deleteButton.type = "button";
         deleteButton.className = "btn btn-sm btn-outline-danger";
         deleteButton.textContent = "Delete";
-        deleteButton.addEventListener("click", function() {
+
+        deleteButton.addEventListener("click", async function() {
             if (!window.confirm(`Delete marks for "${item.subject}"?`)) return;
-            const previous = marksData.map(entry => ({ ...entry }));
-            marksData.splice(index, 1);
-            if (!saveMarksData()) {
-                marksData = previous;
+
+            deleteButton.disabled = true;
+            marksEditorMessage.textContent = "Deleting record...";
+
+            try {
+                const { client, user } = await getMarksUser();
+
+                const { data, error } = await client
+                    .from("student_marks")
+                    .delete()
+                    .eq("id", item.id)
+                    .eq("user_id", user.id)
+                    .select("id")
+                    .maybeSingle();
+
+                if (error) throw error;
+                if (!data) throw new Error("Record was not deleted. Refresh and try again.");
+
+                marksData = marksData.filter(record => record.id !== item.id);
+
+                if (marksEditIndex.value === item.id) resetMarksEditor();
+
                 renderMarksTable();
-                return;
+                refreshDashboardOverview();
+                marksEditorMessage.textContent = "Subject deleted from your account.";
+            } catch (error) {
+                console.error("Marks deletion failed:", error);
+                marksEditorMessage.textContent = error.message || "Could not delete the record.";
+                deleteButton.disabled = false;
             }
-            resetMarksEditor();
-            renderMarksTable();
-            marksEditorMessage.textContent = "Subject deleted.";
         });
 
         actionsCell.append(editButton, deleteButton);
@@ -795,53 +633,171 @@ function renderMarksTable() {
         marksTableBody.appendChild(row);
     });
 
-    const average = marksData.length ? total / marksData.length : 0;
-    if (marksAverageElement) marksAverageElement.textContent = marksData.length ? `Average: ${average.toFixed(1)}%` : "Average: \u2014";
+    const average = marksData.length
+        ? total / marksData.length
+        : 0;
+
+    if (marksAverageElement) {
+        marksAverageElement.textContent = marksData.length
+            ? `Average: ${average.toFixed(1)}%`
+            : "Average: \u2014";
+    }
+}
+
+async function loadMarksData() {
+    if (marksEditorMessage) marksEditorMessage.textContent = "Loading marks...";
+
+    try {
+        const { client, user } = await getMarksUser();
+
+        const { data, error } = await client
+            .from("student_marks")
+            .select("id,subject,marks")
+            .eq("user_id", user.id)
+            .order("created_at", { ascending: true });
+
+        if (error) throw error;
+
+        marksLoadError = false;
+        marksData = (data || []).map(item => ({
+            id: item.id,
+            subject: item.subject,
+            marks: Number(item.marks)
+        }));
+
+        renderMarksTable();
+        refreshDashboardOverview();
+
+        if (marksEditorMessage) {
+            marksEditorMessage.textContent = "Marks loaded from your account.";
+        }
+    } catch (error) {
+        console.error("Marks loading failed:", error);
+        marksLoadError = true;
+        renderMarksTable();
+
+        if (marksEditorMessage) {
+            marksEditorMessage.textContent =
+                error.message || "Could not load marks. Refresh and try again.";
+        }
+    }
+}
+
+function resetMarksEditor() {
+    if (!marksEditorForm) return;
+
+    marksEditorForm.reset();
+    marksEditIndex.value = "";
+    marksSaveButton.textContent = "Add subject";
+    marksCancelButton.hidden = true;
+}
+
+if (toggleMarksEditor && marksEditorCard) {
+    toggleMarksEditor.addEventListener("click", function() {
+        const opening = marksEditorCard.hidden;
+        marksEditorCard.hidden = !opening;
+        toggleMarksEditor.textContent = opening ? "Close Editor" : "Edit Marks";
+
+        if (opening && marksSubjectInput) marksSubjectInput.focus();
+    });
 }
 
 if (marksEditorForm) {
-    marksEditorForm.addEventListener("submit", function(event) {
+    marksEditorForm.addEventListener("submit", async function(event) {
         event.preventDefault();
+
         if (!marksEditorForm.reportValidity()) return;
 
         const subject = marksSubjectInput.value.trim();
         const marks = Number(marksValueInput.value);
-        if (!subject || !Number.isFinite(marks) || marks < 0 || marks > 100) {
-            marksEditorMessage.textContent = "Enter a subject and marks between 0 and 100.";
+        const editId = marksEditIndex.value;
+
+        if (!subject || subject.length > 100 ||
+            !Number.isFinite(marks) || marks < 0 || marks > 100) {
+            marksEditorMessage.textContent =
+                "Enter a subject and marks between 0 and 100.";
             return;
         }
 
-        const editIndex = marksEditIndex.value;
-        const duplicate = marksData.some((item, index) =>
+        const duplicate = marksData.some(item =>
             item.subject.toLowerCase() === subject.toLowerCase() &&
-            String(index) !== editIndex
+            item.id !== editId
         );
+
         if (duplicate) {
             marksEditorMessage.textContent = "That subject already exists.";
             return;
         }
 
-        const previous = marksData.map(item => ({ ...item }));
-        if (editIndex === "") {
-            marksData.push({ subject, marks });
-        } else {
-            const index = Number(editIndex);
-            if (!Number.isInteger(index) || !marksData[index]) {
-                marksEditorMessage.textContent = "Record not found. Refresh and try again.";
-                return;
+        const originalButtonText = marksSaveButton.textContent;
+        marksSaveButton.disabled = true;
+        marksCancelButton.disabled = true;
+        marksEditorMessage.textContent = "Saving marks to Supabase...";
+
+        try {
+            const { client, user } = await getMarksUser();
+
+            if (editId === "") {
+                const { data, error } = await client
+                    .from("student_marks")
+                    .insert({
+                        user_id: user.id,
+                        subject,
+                        marks
+                    })
+                    .select("id,subject,marks")
+                    .single();
+
+                if (error) throw error;
+
+                marksData.push({
+                    id: data.id,
+                    subject: data.subject,
+                    marks: Number(data.marks)
+                });
+
+                marksEditorMessage.textContent = "Marks saved to your account.";
+            } else {
+                const { data, error } = await client
+                    .from("student_marks")
+                    .update({ subject, marks })
+                    .eq("id", editId)
+                    .eq("user_id", user.id)
+                    .select("id,subject,marks")
+                    .maybeSingle();
+
+                if (error) throw error;
+                if (!data) throw new Error("Record not found or update was not permitted.");
+
+                marksData = marksData.map(item =>
+                    item.id === editId
+                        ? {
+                            id: data.id,
+                            subject: data.subject,
+                            marks: Number(data.marks)
+                        }
+                        : item
+                );
+
+                marksEditorMessage.textContent = "Marks updated in your account.";
             }
-            marksData[index] = { subject, marks };
-        }
 
-        if (!saveMarksData()) {
-            marksData = previous;
+            resetMarksEditor();
             renderMarksTable();
-            return;
+            refreshDashboardOverview();
+        } catch (error) {
+            console.error("Marks save failed:", error);
+            marksEditorMessage.textContent =
+                error.message || "Could not save marks. Please try again.";
+        } finally {
+            marksSaveButton.disabled = false;
+            marksCancelButton.disabled = false;
+            if (marksEditIndex.value === "") {
+                marksSaveButton.textContent = originalButtonText === "Save changes"
+                    ? "Add subject"
+                    : originalButtonText;
+            }
         }
-
-        resetMarksEditor();
-        renderMarksTable();
-        marksEditorMessage.textContent = "Marks saved on this device.";
     });
 }
 
@@ -853,31 +809,12 @@ if (marksCancelButton) {
 }
 
 renderMarksTable();
+loadMarksData();
 
 /* ================= ATTENDANCE ================= */
 
-const defaultAttendanceData = [];
-
-function loadAttendanceData() {
-    try {
-        const saved = JSON.parse(readAccountData("attendance") || "null");
-        if (!Array.isArray(saved)) return defaultAttendanceData.map(x => ({ ...x }));
-        return saved.filter(x =>
-            x && typeof x.subject === "string" && x.subject.trim() &&
-            Number.isInteger(Number(x.total)) && Number(x.total) >= 0 &&
-            Number.isInteger(Number(x.present)) && Number(x.present) >= 0 &&
-            Number(x.present) <= Number(x.total)
-        ).map(x => ({
-            subject: x.subject.trim().slice(0, 100),
-            total: Number(x.total),
-            present: Number(x.present)
-        }));
-    } catch {
-        return defaultAttendanceData.map(x => ({ ...x }));
-    }
-}
-
-let attendanceData = loadAttendanceData();
+let attendanceData = [];
+let attendanceLoadError = false;
 
 const attendanceProgressCircle = document.getElementById("attendanceProgressCircle");
 const overallPercentageElement = document.getElementById("overallPercentage");
@@ -897,105 +834,149 @@ const attendanceCancelButton = document.getElementById("attendanceCancelButton")
 const attendanceEditorMessage = document.getElementById("attendanceEditorMessage");
 const attendanceEditorTableBody = document.getElementById("attendanceEditorTableBody");
 
-function saveAttendanceData() {
-    try {
-        writeAccountData("attendance", JSON.stringify(attendanceData));
-        return true;
-    } catch {
-        if (attendanceEditorMessage) {
-            attendanceEditorMessage.textContent = "Unable to save. Check browser storage settings.";
-        }
-        return false;
+async function getAttendanceUser() {
+    const client = window.studentPortalSupabase;
+
+    if (!client) {
+        throw new Error("The secure account service is unavailable. Refresh and try again.");
     }
+
+    const { data, error } = await client.auth.getSession();
+
+    if (error) throw error;
+
+    const user = data?.session?.user;
+
+    if (!user) {
+        throw new Error("Your session has expired. Please sign in again.");
+    }
+
+    return { client, user };
 }
 
 function resetAttendanceEditor() {
     if (!attendanceEditorForm) return;
+
     attendanceEditorForm.reset();
-    attendanceEditIndex.value = "";
-    attendanceSaveButton.textContent = "Add subject";
-    attendanceCancelButton.hidden = true;
+
+    if (attendanceEditIndex) attendanceEditIndex.value = "";
+    if (attendanceSaveButton) attendanceSaveButton.textContent = "Add subject";
+    if (attendanceCancelButton) attendanceCancelButton.hidden = true;
 }
 
 function renderAttendance() {
-    const totalClasses = attendanceData.reduce((sum, x) => sum + x.total, 0);
-    const totalPresent = attendanceData.reduce((sum, x) => sum + x.present, 0);
+    const totalClasses = attendanceData.reduce((sum, item) => sum + item.total, 0);
+    const totalPresent = attendanceData.reduce((sum, item) => sum + item.present, 0);
     const totalAbsent = totalClasses - totalPresent;
-    const overallPercentage = totalClasses ? totalPresent / totalClasses * 100 : 0;
+    const overallPercentage = totalClasses
+        ? (totalPresent / totalClasses) * 100
+        : 0;
 
     if (attendanceProgressCircle) {
         attendanceProgressCircle.style.setProperty(
-            "--attendance-angle", `${Math.min(overallPercentage, 100) * 3.6}deg`
+            "--attendance-angle",
+            `${Math.min(overallPercentage, 100) * 3.6}deg`
         );
+
         attendanceProgressCircle.setAttribute(
-            "aria-label", totalClasses ? `Overall attendance is ${overallPercentage.toFixed(1)} percent` : "No attendance records yet"
+            "aria-label",
+            totalClasses
+                ? `Overall attendance is ${overallPercentage.toFixed(1)} percent`
+                : "No attendance records yet"
         );
     }
-    if (overallPercentageElement) overallPercentageElement.textContent = totalClasses ? `${overallPercentage.toFixed(1)}%` : "\u2014";
+
+    if (overallPercentageElement) {
+        overallPercentageElement.textContent = totalClasses
+            ? `${overallPercentage.toFixed(1)}%`
+            : "\u2014";
+    }
+
     if (totalClassesElement) totalClassesElement.textContent = totalClasses;
     if (presentClassesElement) presentClassesElement.textContent = totalPresent;
     if (absentClassesElement) absentClassesElement.textContent = totalAbsent;
 
     if (attendanceList) {
         attendanceList.replaceChildren();
+
         if (!attendanceData.length) {
             const empty = document.createElement("p");
             empty.className = "dashboard-empty-state";
-            empty.textContent = "No attendance records yet. Use Manage Attendance to add your records.";
+            empty.textContent = attendanceLoadError ? "Unable to load attendance records. Please refresh and try again." : "No attendance records yet. Use Manage Attendance to add your records.";
             attendanceList.appendChild(empty);
         }
-        attendanceData.forEach(subject => {
-            const percentage = subject.total ? subject.present / subject.total * 100 : 0;
-            const item = document.createElement("div");
-            item.className = "mb-4";
+
+        attendanceData.forEach(item => {
+            const percentage = item.total
+                ? (item.present / item.total) * 100
+                : 0;
+
+            const wrapper = document.createElement("div");
+            wrapper.className = "mb-4";
 
             const heading = document.createElement("div");
             heading.className = "attendance-subject-heading";
+
             const name = document.createElement("strong");
-            name.textContent = subject.subject;
+            name.textContent = item.subject;
+
             const percent = document.createElement("span");
             percent.textContent = `${percentage.toFixed(1)}%`;
+
             heading.append(name, percent);
 
             const progress = document.createElement("div");
             progress.className = "progress attendance-progress";
+
             const bar = document.createElement("div");
             bar.className = "progress-bar";
             bar.setAttribute("role", "progressbar");
             bar.style.width = `${percentage}%`;
-            bar.setAttribute("aria-label", `${subject.subject} attendance`);
+            bar.setAttribute("aria-label", `${item.subject} attendance`);
             bar.setAttribute("aria-valuenow", percentage.toFixed(1));
             bar.setAttribute("aria-valuemin", "0");
             bar.setAttribute("aria-valuemax", "100");
+
             progress.appendChild(bar);
-            item.append(heading, progress);
-            attendanceList.appendChild(item);
+            wrapper.append(heading, progress);
+            attendanceList.appendChild(wrapper);
         });
     }
 
     if (attendanceEditorTableBody) {
         attendanceEditorTableBody.replaceChildren();
-        attendanceData.forEach((subject, index) => {
+
+        attendanceData.forEach(item => {
             const row = document.createElement("tr");
-            [subject.subject, subject.total, subject.present, subject.total - subject.present].forEach(value => {
+
+            [
+                item.subject,
+                item.total,
+                item.present,
+                item.total - item.present
+            ].forEach(value => {
                 const cell = document.createElement("td");
                 cell.textContent = String(value);
                 row.appendChild(cell);
             });
 
             const actions = document.createElement("td");
+
             const edit = document.createElement("button");
             edit.type = "button";
             edit.className = "btn btn-sm btn-outline-primary me-2";
             edit.textContent = "Edit";
+
             edit.addEventListener("click", () => {
-                attendanceEditIndex.value = String(index);
-                attendanceSubjectInput.value = subject.subject;
-                attendanceTotalInput.value = String(subject.total);
-                attendancePresentInput.value = String(subject.present);
+                attendanceEditIndex.value = item.id;
+                attendanceSubjectInput.value = item.subject;
+                attendanceTotalInput.value = String(item.total);
+                attendancePresentInput.value = String(item.present);
+
                 attendanceSaveButton.textContent = "Save changes";
                 attendanceCancelButton.hidden = false;
-                attendanceEditorMessage.textContent = `Editing ${subject.subject}.`;
+                attendanceEditorMessage.textContent = `Editing ${item.subject}.`;
+
                 attendanceSubjectInput.focus();
             });
 
@@ -1003,19 +984,49 @@ function renderAttendance() {
             del.type = "button";
             del.className = "btn btn-sm btn-outline-danger";
             del.textContent = "Delete";
-            del.addEventListener("click", () => {
-                if (!window.confirm(`Delete attendance for "${subject.subject}"?`)) return;
-                const previous = attendanceData.map(x => ({ ...x }));
-                attendanceData.splice(index, 1);
-                if (!saveAttendanceData()) {
-                    attendanceData = previous;
-                    renderAttendance();
+
+            del.addEventListener("click", async () => {
+                if (!window.confirm(`Delete attendance for "${item.subject}"?`)) {
                     return;
                 }
-                resetAttendanceEditor();
-                renderAttendance();
-                attendanceEditorMessage.textContent = "Attendance record deleted.";
+
+                del.disabled = true;
+
+                try {
+                    const { client, user } = await getAttendanceUser();
+
+                    const { data, error } = await client
+                        .from("student_attendance")
+                        .delete()
+                        .eq("id", item.id)
+                        .eq("user_id", user.id)
+                        .select("id")
+                        .maybeSingle();
+
+                    if (error) throw error;
+
+                    if (!data) {
+                        throw new Error("The record was not deleted. Refresh and try again.");
+                    }
+
+                    attendanceData = attendanceData.filter(record => record.id !== item.id);
+
+                    if (attendanceEditIndex.value === item.id) {
+                        resetAttendanceEditor();
+                    }
+
+                    renderAttendance();
+                    refreshDashboardOverview();
+
+                    attendanceEditorMessage.textContent = "Attendance record deleted.";
+                } catch (error) {
+                    console.error("Attendance deletion failed:", error);
+                    attendanceEditorMessage.textContent =
+                        error.message || "Unable to delete attendance record.";
+                    del.disabled = false;
+                }
             });
+
             actions.append(edit, del);
             row.appendChild(actions);
             attendanceEditorTableBody.appendChild(row);
@@ -1023,60 +1034,177 @@ function renderAttendance() {
     }
 }
 
+async function loadAttendanceData() {
+    if (attendanceEditorMessage) {
+        attendanceEditorMessage.textContent = "Loading attendance records...";
+    }
+
+    try {
+        const { client, user } = await getAttendanceUser();
+
+        const { data, error } = await client
+            .from("student_attendance")
+            .select("id,subject,total_classes,present_classes")
+            .eq("user_id", user.id)
+            .order("created_at", { ascending: true });
+
+        if (error) throw error;
+
+        attendanceLoadError = false;
+        attendanceData = (data || []).map(item => ({
+            id: item.id,
+            subject: item.subject,
+            total: Number(item.total_classes),
+            present: Number(item.present_classes)
+        }));
+
+        renderAttendance();
+        refreshDashboardOverview();
+
+        if (attendanceEditorMessage) {
+            attendanceEditorMessage.textContent = attendanceData.length
+                ? "Attendance records loaded from your account."
+                : "No attendance records added yet.";
+        }
+    } catch (error) {
+        console.error("Attendance loading failed:", error);
+
+        attendanceLoadError = true;
+        if (!attendanceData.length && attendanceList) {
+            attendanceList.replaceChildren();
+            const errorMessage = document.createElement("p");
+            errorMessage.className = "dashboard-empty-state";
+            errorMessage.textContent = "Unable to load attendance records. Please refresh and try again.";
+            attendanceList.appendChild(errorMessage);
+        }
+
+        if (attendanceEditorMessage) {
+            attendanceEditorMessage.textContent =
+                error.message || "Unable to load attendance records.";
+        }
+    }
+}
+
 if (toggleAttendanceEditor && attendanceEditorCard) {
     toggleAttendanceEditor.addEventListener("click", () => {
         attendanceEditorCard.hidden = !attendanceEditorCard.hidden;
+
         toggleAttendanceEditor.textContent = attendanceEditorCard.hidden
-            ? "Manage Attendance" : "Close Attendance Editor";
+            ? "Manage Attendance"
+            : "Close Attendance Editor";
     });
 }
 
 if (attendanceEditorForm) {
-    attendanceEditorForm.addEventListener("submit", event => {
+    attendanceEditorForm.addEventListener("submit", async event => {
         event.preventDefault();
+
         if (!attendanceEditorForm.reportValidity()) return;
 
         const subject = attendanceSubjectInput.value.trim();
         const total = Number(attendanceTotalInput.value);
         const present = Number(attendancePresentInput.value);
+        const editId = attendanceEditIndex.value;
 
-        if (!subject || !Number.isInteger(total) || !Number.isInteger(present) ||
-            total < 0 || present < 0 || present > total) {
+        if (
+            !subject ||
+            subject.length > 100 ||
+            !Number.isInteger(total) ||
+            !Number.isInteger(present) ||
+            total < 0 ||
+            present < 0 ||
+            present > total
+        ) {
             attendanceEditorMessage.textContent =
-                "Enter valid whole numbers. Present classes cannot exceed total classes.";
+                "Enter a valid subject and whole numbers. Present classes cannot exceed total classes.";
             return;
         }
 
-        const editIndex = attendanceEditIndex.value;
-        const duplicate = attendanceData.some((x, i) =>
-            x.subject.toLowerCase() === subject.toLowerCase() && String(i) !== editIndex
+        const duplicate = attendanceData.some(item =>
+            item.subject.toLowerCase() === subject.toLowerCase() &&
+            item.id !== editId
         );
+
         if (duplicate) {
             attendanceEditorMessage.textContent = "That subject already exists.";
             return;
         }
 
-        const previous = attendanceData.map(x => ({ ...x }));
-        if (editIndex === "") {
-            attendanceData.push({ subject, total, present });
-        } else {
-            const index = Number(editIndex);
-            if (!Number.isInteger(index) || !attendanceData[index]) {
-                attendanceEditorMessage.textContent = "Record not found. Refresh and try again.";
-                return;
+        attendanceSaveButton.disabled = true;
+
+        try {
+            const { client, user } = await getAttendanceUser();
+
+            let savedRecord;
+
+            if (editId === "") {
+                const { data, error } = await client
+                    .from("student_attendance")
+                    .insert({
+                        user_id: user.id,
+                        subject,
+                        total_classes: total,
+                        present_classes: present
+                    })
+                    .select("id,subject,total_classes,present_classes")
+                    .single();
+
+                if (error) throw error;
+                savedRecord = data;
+
+                attendanceData.push({
+                    id: savedRecord.id,
+                    subject: savedRecord.subject,
+                    total: Number(savedRecord.total_classes),
+                    present: Number(savedRecord.present_classes)
+                });
+            } else {
+                const { data, error } = await client
+                    .from("student_attendance")
+                    .update({
+                        subject,
+                        total_classes: total,
+                        present_classes: present
+                    })
+                    .eq("id", editId)
+                    .eq("user_id", user.id)
+                    .select("id,subject,total_classes,present_classes")
+                    .maybeSingle();
+
+                if (error) throw error;
+
+                if (!data) {
+                    throw new Error("The attendance record was not updated. Refresh and try again.");
+                }
+
+                savedRecord = data;
+
+                const index = attendanceData.findIndex(item => item.id === editId);
+
+                if (index < 0) {
+                    throw new Error("Updated record is no longer in the current list. Refresh and try again.");
+                }
+
+                attendanceData[index] = {
+                    id: savedRecord.id,
+                    subject: savedRecord.subject,
+                    total: Number(savedRecord.total_classes),
+                    present: Number(savedRecord.present_classes)
+                };
             }
-            attendanceData[index] = { subject, total, present };
-        }
 
-        if (!saveAttendanceData()) {
-            attendanceData = previous;
+            resetAttendanceEditor();
             renderAttendance();
-            return;
-        }
+            refreshDashboardOverview();
 
-        resetAttendanceEditor();
-        renderAttendance();
-        attendanceEditorMessage.textContent = "Attendance saved on this device.";
+            attendanceEditorMessage.textContent = "Attendance saved to your account.";
+        } catch (error) {
+            console.error("Attendance save failed:", error);
+            attendanceEditorMessage.textContent =
+                error.message || "Unable to save attendance record.";
+        } finally {
+            attendanceSaveButton.disabled = false;
+        }
     });
 }
 
@@ -1088,35 +1216,15 @@ if (attendanceCancelButton) {
 }
 
 renderAttendance();
+loadAttendanceData();
 
 /* ================= COURSES ================= */
 
 /* ================= COURSES ================= */
 
-const defaultCoursesData = [];
+let coursesData = [];
+let coursesLoadError = false;
 
-function loadCoursesData() {
-    try {
-        const saved = JSON.parse(readAccountData("courses") || "null");
-        if (!Array.isArray(saved)) return defaultCoursesData.map(x => ({ ...x }));
-        return saved.filter(x =>
-            x && typeof x.code === "string" && x.code.trim() &&
-            typeof x.name === "string" && x.name.trim() &&
-            typeof x.instructor === "string" && x.instructor.trim() &&
-            Number.isInteger(Number(x.progress)) &&
-            Number(x.progress) >= 0 && Number(x.progress) <= 100
-        ).map(x => ({
-            code: x.code.trim().slice(0, 20),
-            name: x.name.trim().slice(0, 100),
-            instructor: x.instructor.trim().slice(0, 100),
-            progress: Number(x.progress)
-        }));
-    } catch {
-        return defaultCoursesData.map(x => ({ ...x }));
-    }
-}
-
-let coursesData = loadCoursesData();
 const coursesContainer = document.getElementById("coursesContainer");
 const toggleCoursesEditor = document.getElementById("toggleCoursesEditor");
 const coursesEditorCard = document.getElementById("coursesEditorCard");
@@ -1131,67 +1239,91 @@ const courseCancelButton = document.getElementById("courseCancelButton");
 const coursesEditorMessage = document.getElementById("coursesEditorMessage");
 const coursesEditorTableBody = document.getElementById("coursesEditorTableBody");
 
-function saveCoursesData() {
-    try {
-        writeAccountData("courses", JSON.stringify(coursesData));
-        return true;
-    } catch {
-        if (coursesEditorMessage) coursesEditorMessage.textContent = "Unable to save. Check browser storage settings.";
-        return false;
+async function getCoursesUser() {
+    const client = window.studentPortalSupabase;
+
+    if (!client) {
+        throw new Error("Supabase client is unavailable. Refresh and try again.");
     }
+
+    const { data, error } = await client.auth.getSession();
+
+    if (error) throw error;
+
+    const user = data?.session?.user;
+
+    if (!user) {
+        throw new Error("Your session has expired. Please sign in again.");
+    }
+
+    return { client, user };
 }
 
 function resetCoursesEditor() {
-    coursesEditorForm.reset();
-    coursesEditIndex.value = "";
-    courseSaveButton.textContent = "Add course";
-    courseCancelButton.hidden = true;
+    if (coursesEditorForm) coursesEditorForm.reset();
+    if (coursesEditIndex) coursesEditIndex.value = "";
+    if (courseSaveButton) courseSaveButton.textContent = "Add course";
+    if (courseCancelButton) courseCancelButton.hidden = true;
 }
 
 function renderCourses() {
     if (coursesContainer) {
         coursesContainer.replaceChildren();
+
         if (!coursesData.length) {
             const emptyColumn = document.createElement("div");
             emptyColumn.className = "col-12";
+
             const empty = document.createElement("div");
             empty.className = "dashboard-empty-state";
-            empty.textContent = "No courses added yet. Use Manage Courses to add your semester courses.";
+            empty.textContent =
+                coursesLoadError ? "Unable to load courses. Please refresh and try again." : "No courses added yet. Use Manage Courses to add your semester courses.";
+
             emptyColumn.appendChild(empty);
             coursesContainer.appendChild(emptyColumn);
         }
+
         coursesData.forEach(course => {
             const column = document.createElement("div");
             column.className = "col-md-6 col-lg-4 course-column";
+
             const card = document.createElement("div");
             card.className = "dashboard-card course-card";
 
             const top = document.createElement("div");
             top.className = "course-card-top";
+
             const code = document.createElement("span");
             code.className = "course-code";
             code.textContent = course.code;
+
             const mark = document.createElement("span");
             mark.className = "course-card-mark";
             mark.setAttribute("aria-hidden", "true");
             mark.textContent = course.code.slice(-2);
+
             top.append(code, mark);
 
             const name = document.createElement("h5");
             name.textContent = course.name;
+
             const instructor = document.createElement("p");
             instructor.className = "course-instructor";
             instructor.append(document.createTextNode("Instructor "));
+
             const instructorName = document.createElement("strong");
             instructorName.textContent = course.instructor;
             instructor.appendChild(instructorName);
 
             const caption = document.createElement("div");
             caption.className = "course-progress-caption";
+
             const captionText = document.createElement("span");
             captionText.textContent = "Course progress";
+
             const progressValue = document.createElement("strong");
             progressValue.textContent = `${course.progress}%`;
+
             caption.append(captionText, progressValue);
 
             const progress = document.createElement("div");
@@ -1201,6 +1333,7 @@ function renderCourses() {
             progress.setAttribute("aria-valuenow", course.progress);
             progress.setAttribute("aria-valuemin", "0");
             progress.setAttribute("aria-valuemax", "100");
+
             const bar = document.createElement("div");
             bar.className = "progress-bar";
             bar.style.width = `${course.progress}%`;
@@ -1214,25 +1347,31 @@ function renderCourses() {
 
     if (coursesEditorTableBody) {
         coursesEditorTableBody.replaceChildren();
+
         coursesData.forEach((course, index) => {
             const row = document.createElement("tr");
-            [course.code, course.name, course.instructor, `${course.progress}%`].forEach(value => {
-                const cell = document.createElement("td");
-                cell.textContent = value;
-                row.appendChild(cell);
-            });
+
+            [course.code, course.name, course.instructor, `${course.progress}%`]
+                .forEach(value => {
+                    const cell = document.createElement("td");
+                    cell.textContent = value;
+                    row.appendChild(cell);
+                });
+
             const actions = document.createElement("td");
 
             const edit = document.createElement("button");
             edit.type = "button";
             edit.className = "btn btn-sm btn-outline-primary me-2";
             edit.textContent = "Edit";
+
             edit.addEventListener("click", () => {
-                coursesEditIndex.value = String(index);
+                coursesEditIndex.value = String(course.id);
                 courseCodeInput.value = course.code;
                 courseNameInput.value = course.name;
                 courseInstructorInput.value = course.instructor;
                 courseProgressInput.value = String(course.progress);
+
                 courseSaveButton.textContent = "Save changes";
                 courseCancelButton.hidden = false;
                 coursesEditorMessage.textContent = `Editing ${course.name}.`;
@@ -1243,18 +1382,43 @@ function renderCourses() {
             del.type = "button";
             del.className = "btn btn-sm btn-outline-danger";
             del.textContent = "Delete";
-            del.addEventListener("click", () => {
+
+            del.addEventListener("click", async () => {
                 if (!window.confirm(`Delete course "${course.name}"?`)) return;
-                const previous = coursesData.map(x => ({ ...x }));
-                coursesData.splice(index, 1);
-                if (!saveCoursesData()) {
-                    coursesData = previous;
+
+                del.disabled = true;
+                coursesEditorMessage.textContent = "Deleting course...";
+
+                try {
+                    const { client, user } = await getCoursesUser();
+
+                    const { data, error } = await client
+                        .from("student_courses")
+                        .delete()
+                        .eq("id", course.id)
+                        .eq("user_id", user.id)
+                        .select("id")
+                        .maybeSingle();
+
+                    if (error) throw error;
+
+                    if (!data) {
+                        throw new Error("Course not found or deletion was not permitted. Refresh and try again.");
+                    }
+
+                    coursesData = coursesData.filter(item => item.id !== course.id);
+
+                    resetCoursesEditor();
                     renderCourses();
-                    return;
+                    refreshDashboardOverview();
+
+                    coursesEditorMessage.textContent = "Course deleted from your account.";
+                } catch (error) {
+                    console.error("Course deletion failed:", error);
+                    coursesEditorMessage.textContent =
+                        error.message || "Unable to delete course. Please try again.";
+                    del.disabled = false;
                 }
-                resetCoursesEditor();
-                renderCourses();
-                coursesEditorMessage.textContent = "Course deleted.";
             });
 
             actions.append(edit, del);
@@ -1263,21 +1427,29 @@ function renderCourses() {
         });
     }
 
-    if (document.getElementById("dashboardCourseProgress")) {
-        const dashboardCourseProgress = document.getElementById("dashboardCourseProgress");
-        const spotlightCourses = coursesData.slice()
-            .sort((a, b) => b.progress - a.progress).slice(0, 4);
+    const dashboardCourseProgress = document.getElementById("dashboardCourseProgress");
+
+    if (dashboardCourseProgress) {
+        const spotlightCourses = coursesData
+            .slice()
+            .sort((a, b) => b.progress - a.progress)
+            .slice(0, 4);
+
         dashboardCourseProgress.replaceChildren();
 
         spotlightCourses.forEach(course => {
             const item = document.createElement("div");
             item.className = "course-progress-item";
+
             const heading = document.createElement("div");
             heading.className = "course-progress-heading";
+
             const name = document.createElement("strong");
             name.textContent = course.name;
+
             const value = document.createElement("span");
             value.textContent = `${course.progress}%`;
+
             heading.append(name, value);
 
             const track = document.createElement("div");
@@ -1287,25 +1459,76 @@ function renderCourses() {
             track.setAttribute("aria-valuenow", course.progress);
             track.setAttribute("aria-valuemin", "0");
             track.setAttribute("aria-valuemax", "100");
+
             const fill = document.createElement("span");
             fill.style.width = `${course.progress}%`;
             track.appendChild(fill);
+
             item.append(heading, track);
             dashboardCourseProgress.appendChild(item);
         });
     }
 }
 
+async function loadCoursesData() {
+    if (coursesEditorMessage) {
+        coursesEditorMessage.textContent = "Loading courses...";
+    }
+
+    try {
+        const { client, user } = await getCoursesUser();
+
+        const { data, error } = await client
+            .from("student_courses")
+            .select("id,course_code,course_name,instructor,progress")
+            .eq("user_id", user.id)
+            .order("created_at", { ascending: true });
+
+        if (error) throw error;
+
+        coursesLoadError = false;
+        coursesData = (data || []).map(item => ({
+            id: item.id,
+            code: item.course_code,
+            name: item.course_name,
+            instructor: item.instructor,
+            progress: Number(item.progress)
+        }));
+
+        renderCourses();
+        refreshDashboardOverview();
+
+        if (coursesEditorMessage) {
+            coursesEditorMessage.textContent = coursesData.length
+                ? "Courses loaded from your account."
+                : "No courses found. Add your semester courses.";
+        }
+    } catch (error) {
+        console.error("Courses loading failed:", error);
+
+        coursesLoadError = true;
+        renderCourses();
+
+        if (coursesEditorMessage) {
+            coursesEditorMessage.textContent =
+                error.message || "Unable to load courses. Refresh and try again.";
+        }
+    }
+}
+
 if (toggleCoursesEditor && coursesEditorCard) {
     toggleCoursesEditor.addEventListener("click", () => {
         coursesEditorCard.hidden = !coursesEditorCard.hidden;
-        toggleCoursesEditor.textContent = coursesEditorCard.hidden ? "Manage Courses" : "Close Courses Editor";
+        toggleCoursesEditor.textContent = coursesEditorCard.hidden
+            ? "Manage Courses"
+            : "Close Courses Editor";
     });
 }
 
 if (coursesEditorForm) {
-    coursesEditorForm.addEventListener("submit", event => {
+    coursesEditorForm.addEventListener("submit", async event => {
         event.preventDefault();
+
         if (!coursesEditorForm.reportValidity()) return;
 
         const course = {
@@ -1316,40 +1539,103 @@ if (coursesEditorForm) {
         };
 
         if (!course.code || !course.name || !course.instructor ||
-            !Number.isInteger(course.progress) || course.progress < 0 || course.progress > 100) {
-            coursesEditorMessage.textContent = "Complete all fields and enter progress from 0 to 100.";
+            !Number.isInteger(course.progress) ||
+            course.progress < 0 || course.progress > 100) {
+            coursesEditorMessage.textContent =
+                "Complete all fields and enter progress from 0 to 100.";
             return;
         }
 
-        const editIndex = coursesEditIndex.value;
-        if (coursesData.some((x, i) =>
-            x.code.toLowerCase() === course.code.toLowerCase() && String(i) !== editIndex
+        const editId = coursesEditIndex.value;
+
+        if (coursesData.some(item =>
+            item.code.toLowerCase() === course.code.toLowerCase() &&
+            String(item.id) !== editId
         )) {
             coursesEditorMessage.textContent = "That course code already exists.";
             return;
         }
 
-        const previous = coursesData.map(x => ({ ...x }));
-        if (editIndex === "") {
-            coursesData.push(course);
-        } else {
-            const index = Number(editIndex);
-            if (!Number.isInteger(index) || !coursesData[index]) {
-                coursesEditorMessage.textContent = "Record not found. Refresh and try again.";
-                return;
+        courseSaveButton.disabled = true;
+        coursesEditorMessage.textContent = "Saving course...";
+
+        try {
+            const { client, user } = await getCoursesUser();
+
+            const payload = {
+                course_code: course.code,
+                course_name: course.name,
+                instructor: course.instructor,
+                progress: course.progress
+            };
+
+            if (editId === "") {
+                const { data, error } = await client
+                    .from("student_courses")
+                    .insert({
+                        user_id: user.id,
+                        ...payload
+                    })
+                    .select("id,course_code,course_name,instructor,progress")
+                    .single();
+
+                if (error) throw error;
+
+                coursesData.push({
+                    id: data.id,
+                    code: data.course_code,
+                    name: data.course_name,
+                    instructor: data.instructor,
+                    progress: Number(data.progress)
+                });
+            } else {
+                const existing = coursesData.find(item =>
+                    String(item.id) === editId
+                );
+
+                if (!existing?.id) {
+                    throw new Error("Course not found. Refresh and try again.");
+                }
+
+                const { data, error } = await client
+                    .from("student_courses")
+                    .update(payload)
+                    .eq("id", existing.id)
+                    .eq("user_id", user.id)
+                    .select("id,course_code,course_name,instructor,progress")
+                    .maybeSingle();
+
+                if (error) throw error;
+
+                if (!data) {
+                    throw new Error("Course not found or update was not permitted. Refresh and try again.");
+                }
+
+                const updatedCourse = {
+                    id: data.id,
+                    code: data.course_code,
+                    name: data.course_name,
+                    instructor: data.instructor,
+                    progress: Number(data.progress)
+                };
+
+                coursesData = coursesData.map(item =>
+                    String(item.id) === String(data.id) ? updatedCourse : item
+                );
             }
-            coursesData[index] = course;
-        }
 
-        if (!saveCoursesData()) {
-            coursesData = previous;
+            resetCoursesEditor();
             renderCourses();
-            return;
-        }
+            refreshDashboardOverview();
 
-        resetCoursesEditor();
-        renderCourses();
-        coursesEditorMessage.textContent = "Course saved on this device.";
+            coursesEditorMessage.textContent = "Course saved to your account.";
+        } catch (error) {
+            console.error("Course save failed:", error);
+            coursesEditorMessage.textContent =
+                error.message || "Unable to save course. Please try again.";
+        } finally {
+            courseSaveButton.disabled = false;
+        }
     });
 }
 
@@ -1361,7 +1647,7 @@ if (courseCancelButton) {
 }
 
 renderCourses();
-
+loadCoursesData();
 /* ================= ASSIGNMENTS ================= */
 
 function parseAssignmentDate(dateText) {
@@ -1410,29 +1696,7 @@ function toAssignmentDateInput(dateText) {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-const defaultAssignmentsData = [];
-
-function loadAssignmentsData() {
-    try {
-        const saved = JSON.parse(readAccountData("assignments") || "null");
-        if (!Array.isArray(saved)) return defaultAssignmentsData.map(x => ({ ...x }));
-        return saved.filter(x =>
-            x && typeof x.title === "string" && x.title.trim() &&
-            typeof x.subject === "string" && x.subject.trim() &&
-            typeof x.dueDate === "string" && !Number.isNaN(parseAssignmentDate(x.dueDate).getTime()) &&
-            ["Pending", "Due Soon", "Completed"].includes(x.status)
-        ).map(x => ({
-            title: x.title.trim().slice(0, 120),
-            subject: x.subject.trim().slice(0, 100),
-            dueDate: x.dueDate.trim(),
-            status: x.status
-        }));
-    } catch {
-        return defaultAssignmentsData.map(x => ({ ...x }));
-    }
-}
-
-let assignmentsData = loadAssignmentsData();
+let assignmentsData = [];
 
 var assignmentsContainer = document.getElementById("assignmentsContainer");
 var assignmentCount = document.getElementById("assignmentCount");
@@ -1451,15 +1715,24 @@ var assignmentCancelButton = document.getElementById("assignmentCancelButton");
 var assignmentsEditorMessage = document.getElementById("assignmentsEditorMessage");
 var assignmentsEditorTableBody = document.getElementById("assignmentsEditorTableBody");
 
-function saveAssignmentsData() {
-    try {
-        writeAccountData("assignments", JSON.stringify(assignmentsData));
-        return true;
-    } catch {
-        if (assignmentsEditorMessage) assignmentsEditorMessage.textContent =
-            "Unable to save. Check browser storage settings.";
-        return false;
+async function getAssignmentsUser() {
+    const client = window.studentPortalSupabase;
+
+    if (!client) {
+        throw new Error("Supabase client is unavailable. Refresh the page and try again.");
     }
+
+    const { data, error } = await client.auth.getSession();
+
+    if (error) throw error;
+
+    const user = data?.session?.user;
+
+    if (!user) {
+        throw new Error("Your session has expired. Please log in again.");
+    }
+
+    return { client, user };
 }
 
 function getAssignmentBadgeClass(status) {
@@ -1470,13 +1743,21 @@ function getAssignmentBadgeClass(status) {
 }
 
 function applyAssignmentFilters() {
-    const searchText = assignmentSearch ? assignmentSearch.value.trim().toLowerCase() : "";
-    const selectedStatus = document.querySelector(".assignment-filter.active")?.getAttribute("data-status") || "All";
+    const searchText = assignmentSearch
+        ? assignmentSearch.value.trim().toLowerCase()
+        : "";
+
+    const selectedStatus =
+        document.querySelector(".assignment-filter.active")?.getAttribute("data-status") || "All";
 
     if (!assignmentsContainer) return;
+
     assignmentsContainer.querySelectorAll(".assignment").forEach(item => {
         const matchesSearch = item.textContent.toLowerCase().includes(searchText);
-        const matchesStatus = selectedStatus === "All" || item.getAttribute("data-status") === selectedStatus;
+        const matchesStatus =
+            selectedStatus === "All" ||
+            item.getAttribute("data-status") === selectedStatus;
+
         item.style.display = matchesSearch && matchesStatus ? "flex" : "none";
     });
 }
@@ -1484,12 +1765,15 @@ function applyAssignmentFilters() {
 function renderAssignments() {
     if (assignmentsContainer) {
         assignmentsContainer.replaceChildren();
+
         if (!assignmentsData.length) {
             const empty = document.createElement("div");
             empty.className = "dashboard-empty-state";
-            empty.textContent = "No assignments added yet. Use Manage Assignments to add your coursework.";
+            empty.textContent =
+                "No assignments added yet. Use Manage Assignments to add your coursework.";
             assignmentsContainer.appendChild(empty);
         }
+
         assignmentsData.forEach(assignment => {
             const item = document.createElement("div");
             item.className = "assignment";
@@ -1498,13 +1782,17 @@ function renderAssignments() {
             const details = document.createElement("div");
             const title = document.createElement("h6");
             title.textContent = assignment.title;
+
             const description = document.createElement("p");
-            description.textContent = `${assignment.subject} | Due: ${assignment.dueDate}`;
+            description.textContent =
+                `${assignment.subject} | Due: ${assignment.dueDate}`;
+
             details.append(title, description);
 
             const badge = document.createElement("span");
             badge.className = `badge ${getAssignmentBadgeClass(assignment.status)}`;
             badge.textContent = assignment.status;
+
             item.append(details, badge);
             assignmentsContainer.appendChild(item);
         });
@@ -1516,28 +1804,38 @@ function renderAssignments() {
 
     if (assignmentsEditorTableBody) {
         assignmentsEditorTableBody.replaceChildren();
+
         assignmentsData.forEach((assignment, index) => {
             const row = document.createElement("tr");
-            [assignment.title, assignment.subject, assignment.dueDate, assignment.status].forEach(value => {
+
+            [
+                assignment.title,
+                assignment.subject,
+                assignment.dueDate,
+                assignment.status
+            ].forEach(value => {
                 const cell = document.createElement("td");
                 cell.textContent = value;
                 row.appendChild(cell);
             });
+
             const actions = document.createElement("td");
 
             const edit = document.createElement("button");
             edit.type = "button";
             edit.className = "btn btn-sm btn-outline-primary me-2";
             edit.textContent = "Edit";
+
             edit.addEventListener("click", () => {
-                assignmentsEditIndex.value = String(index);
+                assignmentsEditIndex.value = String(assignment.id);
                 assignmentTitleInput.value = assignment.title;
                 assignmentSubjectInput.value = assignment.subject;
-                assignmentDueDateInput.value = toAssignmentDateInput(assignment.dueDate);
+                assignmentDueDateInput.value = assignment.dueDateISO;
                 assignmentStatusInput.value = assignment.status;
                 assignmentSaveButton.textContent = "Save changes";
                 assignmentCancelButton.hidden = false;
-                assignmentsEditorMessage.textContent = `Editing ${assignment.title}.`;
+                assignmentsEditorMessage.textContent =
+                    `Editing ${assignment.title}.`;
                 assignmentTitleInput.focus();
             });
 
@@ -1545,18 +1843,45 @@ function renderAssignments() {
             del.type = "button";
             del.className = "btn btn-sm btn-outline-danger";
             del.textContent = "Delete";
-            del.addEventListener("click", () => {
+
+            del.addEventListener("click", async () => {
                 if (!window.confirm(`Delete assignment "${assignment.title}"?`)) return;
-                const previous = assignmentsData.map(x => ({ ...x }));
-                assignmentsData.splice(index, 1);
-                if (!saveAssignmentsData()) {
-                    assignmentsData = previous;
+
+                del.disabled = true;
+                assignmentsEditorMessage.textContent = "Deleting assignment...";
+
+                try {
+                    const { client, user } = await getAssignmentsUser();
+
+                    const { data, error } = await client
+                        .from("student_assignments")
+                        .delete()
+                        .eq("id", assignment.id)
+                        .eq("user_id", user.id)
+                        .select("id")
+                        .maybeSingle();
+
+                    if (error) throw error;
+                    if (!data) {
+                        throw new Error("Assignment not found or deletion was not permitted.");
+                    }
+
+                    assignmentsData = assignmentsData.filter(
+                        item => item.id !== assignment.id
+                    );
+
+                    resetAssignmentsEditor();
                     renderAssignments();
-                    return;
+                    renderAssignmentDashboardSummaries();
+                    refreshDashboardOverview();
+
+                    assignmentsEditorMessage.textContent = "Assignment deleted successfully.";
+                } catch (error) {
+                    console.error("Assignment deletion failed:", error);
+                    assignmentsEditorMessage.textContent =
+                        error.message || "Unable to delete assignment.";
+                    del.disabled = false;
                 }
-                resetAssignmentsEditor();
-                renderAssignments();
-                assignmentsEditorMessage.textContent = "Assignment deleted.";
             });
 
             actions.append(edit, del);
@@ -1566,15 +1891,62 @@ function renderAssignments() {
     }
 
     applyAssignmentFilters();
-
 }
 
 function resetAssignmentsEditor() {
     if (!assignmentsEditorForm) return;
+
     assignmentsEditorForm.reset();
     assignmentsEditIndex.value = "";
     assignmentSaveButton.textContent = "Add assignment";
     assignmentCancelButton.hidden = true;
+}
+
+async function loadAssignmentsFromSupabase() {
+    try {
+        const { client, user } = await getAssignmentsUser();
+
+        const { data, error } = await client
+            .from("student_assignments")
+            .select("id,title,subject,due_date,status")
+            .eq("user_id", user.id)
+            .order("due_date", { ascending: true });
+
+        if (error) throw error;
+
+        assignmentsData = (data || []).map(item => ({
+            id: item.id,
+            title: item.title,
+            subject: item.subject,
+            dueDateISO: item.due_date,
+            dueDate: formatAssignmentDate(item.due_date),
+            status: item.status
+        }));
+
+        renderAssignments();
+        renderAssignmentDashboardSummaries();
+        refreshDashboardOverview();
+
+        if (assignmentsEditorMessage) {
+            assignmentsEditorMessage.textContent = "Assignments loaded from your account.";
+        }
+    } catch (error) {
+        console.error("Assignments loading failed:", error);
+
+        if (assignmentsEditorMessage) {
+            assignmentsEditorMessage.textContent =
+                error.message || "Unable to load assignments.";
+        }
+
+        if (assignmentsContainer) {
+            assignmentsContainer.replaceChildren();
+
+            const message = document.createElement("div");
+            message.className = "dashboard-empty-state";
+            message.textContent = "Unable to load assignments. Please refresh and try again.";
+            assignmentsContainer.appendChild(message);
+        }
+    }
 }
 
 function renderAssignmentDashboardSummaries() {
@@ -1661,55 +2033,122 @@ if (toggleAssignmentsEditor && assignmentsEditorCard) {
     toggleAssignmentsEditor.addEventListener("click", () => {
         assignmentsEditorCard.hidden = !assignmentsEditorCard.hidden;
         toggleAssignmentsEditor.textContent = assignmentsEditorCard.hidden
-            ? "Manage Assignments" : "Close Assignments Editor";
+            ? "Manage Assignments"
+            : "Close Assignments Editor";
     });
 }
 
 if (assignmentsEditorForm) {
-    assignmentsEditorForm.addEventListener("submit", event => {
+    assignmentsEditorForm.addEventListener("submit", async event => {
         event.preventDefault();
+
         if (!assignmentsEditorForm.reportValidity()) return;
 
-        const title = assignmentTitleInput.value.trim();
-        const subject = assignmentSubjectInput.value.trim();
+        const title = assignmentTitleInput.value.trim().slice(0, 120);
+        const subject = assignmentSubjectInput.value.trim().slice(0, 100);
         const dueDateValue = assignmentDueDateInput.value;
         const status = assignmentStatusInput.value;
 
-        if (!title || !subject || !dueDateValue ||
-            !["Pending", "Due Soon", "Completed"].includes(status)) {
-            assignmentsEditorMessage.textContent = "Complete all fields with valid values.";
+        if (
+            !title ||
+            !subject ||
+            !dueDateValue ||
+            !["Pending", "Due Soon", "Completed"].includes(status)
+        ) {
+            assignmentsEditorMessage.textContent =
+                "Complete all fields with valid values.";
             return;
         }
 
-        const assignment = {
-            title: title.slice(0, 120),
-            subject: subject.slice(0, 100),
-            dueDate: formatAssignmentDate(dueDateValue),
+        const payload = {
+            title,
+            subject,
+            due_date: dueDateValue,
             status
         };
 
-        const editIndex = assignmentsEditIndex.value;
-        const previous = assignmentsData.map(x => ({ ...x }));
-        if (editIndex === "") {
-            assignmentsData.push(assignment);
-        } else {
-            const index = Number(editIndex);
-            if (!Number.isInteger(index) || !assignmentsData[index]) {
-                assignmentsEditorMessage.textContent = "Record not found. Refresh and try again.";
-                return;
-            }
-            assignmentsData[index] = assignment;
-        }
+        const editId = assignmentsEditIndex.value;
+        const existing = editId === ""
+            ? null
+            : assignmentsData.find(item => String(item.id) === editId);
 
-        if (!saveAssignmentsData()) {
-            assignmentsData = previous;
-            renderAssignments();
+        if (editId !== "" && !existing) {
+            assignmentsEditorMessage.textContent =
+                "Record not found. Refresh and try again.";
             return;
         }
 
-        resetAssignmentsEditor();
-        renderAssignments();
-        assignmentsEditorMessage.textContent = "Assignment saved on this device.";
+        assignmentSaveButton.disabled = true;
+        assignmentsEditorMessage.textContent = "Saving assignment...";
+
+        try {
+            const { client, user } = await getAssignmentsUser();
+
+            let savedRecord;
+
+            if (existing) {
+                const { data, error } = await client
+                    .from("student_assignments")
+                    .update(payload)
+                    .eq("id", existing.id)
+                    .eq("user_id", user.id)
+                    .select("id,title,subject,due_date,status")
+                    .maybeSingle();
+
+                if (error) throw error;
+                if (!data) {
+                    throw new Error("Assignment not found or update was not permitted.");
+                }
+
+                savedRecord = data;
+            } else {
+                const { data, error } = await client
+                    .from("student_assignments")
+                    .insert({
+                        ...payload,
+                        user_id: user.id
+                    })
+                    .select("id,title,subject,due_date,status")
+                    .single();
+
+                if (error) throw error;
+
+                savedRecord = data;
+            }
+
+            const mappedRecord = {
+                id: savedRecord.id,
+                title: savedRecord.title,
+                subject: savedRecord.subject,
+                dueDateISO: savedRecord.due_date,
+                dueDate: formatAssignmentDate(savedRecord.due_date),
+                status: savedRecord.status
+            };
+
+            if (existing) {
+                assignmentsData = assignmentsData.map(item =>
+                    String(item.id) === String(mappedRecord.id) ? mappedRecord : item
+                );
+            } else {
+                assignmentsData.push(mappedRecord);
+            }
+
+            resetAssignmentsEditor();
+            renderAssignments();
+            renderAssignmentDashboardSummaries();
+            refreshDashboardOverview();
+
+            assignmentsEditorMessage.textContent =
+                existing
+                    ? "Assignment updated in your account."
+                    : "Assignment saved to your account.";
+        } catch (error) {
+            console.error("Assignment save failed:", error);
+            assignmentsEditorMessage.textContent =
+                error.message || "Unable to save assignment.";
+        } finally {
+            assignmentSaveButton.disabled = false;
+        }
     });
 }
 
@@ -1726,6 +2165,7 @@ assignmentFilters.forEach(filter => {
             button.classList.remove("active");
             button.setAttribute("aria-pressed", "false");
         });
+
         filter.classList.add("active");
         filter.setAttribute("aria-pressed", "true");
         applyAssignmentFilters();
@@ -1737,7 +2177,7 @@ if (assignmentSearch) {
 }
 
 renderAssignments();
-renderAssignmentDashboardSummaries();
+loadAssignmentsFromSupabase();
 
 /* ================= DASHBOARD DATA ================= */
 
@@ -1768,6 +2208,7 @@ if (currentDate) {
 
 }
 
+function refreshDashboardOverview() {
 const dashboardAttendance =
     document.getElementById("dashboardAttendance");
 
@@ -2041,7 +2482,9 @@ if (dashboardCourseProgress) {
         dashboardCourseProgress.replaceChildren(emptyCourses);
     }
 }
+}
 
+refreshDashboardOverview();
 
 /* ================= RECENT ACTIVITY ================= */
 

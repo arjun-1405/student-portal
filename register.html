@@ -21,18 +21,18 @@
                     </div>
                     <span class="login-eyebrow">GET STARTED</span>
                     <h1>Make this portal yours.</h1>
-                    <p>Create a local demo account to explore your student dashboard.</p>
+                    <p>Create your account to access your student dashboard.</p>
                     <div class="mt-4 login-features">
                         <div class="feature">
                             <strong>Your own profile</strong>
-                            <p>Use your name and email for this browser demo.</p>
+                            <p>Use your name and email to set up your account.</p>
                         </div>
                         <div class="feature">
                             <strong>One connected sign-in</strong>
                             <p>Return to the login page to open your dashboard.</p>
                         </div>
                         <div class="feature">
-                            <strong>Local demo data</strong>
+                            <strong>Your personal data</strong>
                             <p>Your account does not sync to another device.</p>
                         </div>
                     </div>
@@ -41,15 +41,15 @@
 
             <div class="col-md-6 d-flex align-items-center justify-content-center login-form-column">
                 <div class="login-card">
-                    <span class="login-form-eyebrow">LOCAL DEMO REGISTRATION</span>
+                    <span class="login-form-eyebrow">STUDENT REGISTRATION</span>
                     <h2 class="mb-2">Create an account</h2>
-                    <p class="login-subtitle mb-4">Set up your demo sign-in details.</p>
+                    <p class="login-subtitle mb-4">Set up your sign-in details.</p>
 
 
 
                     <div id="registerMessage" class="alert d-none" role="status" aria-live="polite"></div>
 
-                    <form id="registerForm" novalidate aria-label="Create a local demo account">
+                    <form id="registerForm" novalidate aria-label="Create a student account">
                         <div class="mb-3">
                             <label for="registerName" class="form-label">Full name</label>
                             <input id="registerName" name="name" class="form-control" type="text" autocomplete="name" maxlength="80" required>
@@ -73,14 +73,16 @@
                     </form>
 
                     <p class="auth-switch">Already registered here? <a href="index.html">Return to sign in</a></p>
-                    <p class="login-footer mt-4 mb-0">Local demonstration only - no account service or email recovery</p>
+                    <p class="login-footer mt-4 mb-0">Secure account access powered by Supabase</p>
                 </div>
             </div>
         </div>
     </div>
 
-    <script src="js/demo-auth.js"></script>
-    <script src="js/script.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="js/supabase-config.js"></script>
+    <script src="js/supabase-client.js"></script>
+    <script src="js/supabase-auth.js"></script>
 </body>
 
 </html>

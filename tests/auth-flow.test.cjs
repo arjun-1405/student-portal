@@ -9,6 +9,10 @@ const { TextEncoder } = require("node:util");
 const projectRoot = path.join(__dirname, "..");
 const helperSource = fs.readFileSync(path.join(projectRoot, "js", "demo-auth.js"), "utf8");
 const pageScriptSource = fs.readFileSync(path.join(projectRoot, "js", "script.js"), "utf8");
+const supabaseAuthSource = fs.readFileSync(
+    path.join(projectRoot, "js", "supabase-auth.js"),
+    "utf8"
+);
 const dashboardSource = fs.readFileSync(path.join(projectRoot, "dashboard.html"), "utf8");
 
 function makeStorage(initialValues) {
@@ -26,6 +30,8 @@ function makeElement(id, initial = {}) {
     const classNames = new Set();
     const element = {
         id,
+        children: [],
+        hidden: false,
         value: initial.value || "",
         type: initial.type || "text",
         checked: false,
@@ -55,6 +61,19 @@ function makeElement(id, initial = {}) {
         focus() { this.focused = true; },
         reset() {
             (initial.resetFields || []).forEach(function(field) { field.value = ""; });
+        },
+        append(...children) {
+            this.children.push(...children);
+        },
+        appendChild(child) {
+            this.children.push(child);
+            return child;
+        },
+        replaceChildren(...children) {
+            this.children = [...children];
+        },
+        reportValidity() {
+            return true;
         }
     };
     Object.defineProperty(element, "className", {
@@ -67,6 +86,200 @@ function makeElement(id, initial = {}) {
     return element;
 }
 
+function createMockSupabaseClient(options = {}) {
+    const user = options.user || {
+        id: "test-user-001",
+        email: "student@example.test",
+        user_metadata: { full_name: "Test Student" }
+    };
+
+    const store = {
+        student_marks: [],
+        student_attendance: [],
+        student_courses: [],
+        student_assignments: []
+    };
+
+    let nextId = 1;
+    const queryLog = [];
+
+    function projectRecord(record, columns) {
+        if (!columns) return { ...record };
+
+        return Object.fromEntries(
+            columns.split(",").map(column => column.trim())
+                .filter(column => Object.hasOwn(record, column))
+                .map(column => [column, record[column]])
+        );
+    }
+
+    function createQuery(table) {
+        if (!Object.hasOwn(store, table)) {
+            throw new Error("Unknown mock table: " + table);
+        }
+
+        let operation = "select";
+        let payload = null;
+        let columns = null;
+        const filters = [];
+        const ordering = [];
+
+        const query = {
+            select(selection) {
+                columns = selection || null;
+                return query;
+            },
+
+            insert(values) {
+                operation = "insert";
+                payload = Array.isArray(values) ? values : [values];
+                return query;
+            },
+
+            update(values) {
+                operation = "update";
+                payload = values;
+                return query;
+            },
+
+            delete() {
+                operation = "delete";
+                return query;
+            },
+
+            eq(field, value) {
+                filters.push({ field, value });
+                return query;
+            },
+
+            order(field, settings = {}) {
+                ordering.push({
+                    field,
+                    ascending: settings.ascending !== false
+                });
+                return query;
+            },
+
+            execute() {
+                queryLog.push({
+                    table,
+                    operation,
+                    filters: filters.map(filter => ({ ...filter }))
+                });
+
+                const rows = store[table];
+
+                const matches = record =>
+                    filters.every(filter =>
+                        record[filter.field] === filter.value
+                    );
+
+                let result = [];
+
+                if (operation === "insert") {
+                    result = payload.map(values => ({
+                        ...values,
+                        id: "mock-row-" +
+                            String(nextId++).padStart(4, "0"),
+                        created_at: new Date().toISOString()
+                    }));
+
+                    rows.push(...result);
+                } else if (operation === "select") {
+                    result = rows.filter(matches);
+                } else if (operation === "update") {
+                    result = rows.filter(matches);
+
+                    result.forEach(record => {
+                        Object.assign(record, payload);
+                    });
+                } else if (operation === "delete") {
+                    result = rows.filter(matches);
+
+                    result.forEach(record => {
+                        const index = rows.indexOf(record);
+                        if (index !== -1) rows.splice(index, 1);
+                    });
+                }
+
+                result = result.map(record => ({ ...record }));
+
+                for (const sort of ordering) {
+                    result.sort((a, b) => {
+                        const left = a[sort.field];
+                        const right = b[sort.field];
+
+                        const comparison =
+                            left < right ? -1 :
+                            left > right ? 1 : 0;
+
+                        return sort.ascending
+                            ? comparison
+                            : -comparison;
+                    });
+                }
+
+                return {
+                    data: result.map(record =>
+                        projectRecord(record, columns)
+                    ),
+                    error: null
+                };
+            },
+
+            then(resolve, reject) {
+                return Promise.resolve(query.execute()).then(resolve, reject);
+            },
+
+            async single() {
+                const result = query.execute();
+
+                return {
+                    data: result.data[0] || null,
+                    error: result.data.length === 1
+                        ? null
+                        : { message: "Expected exactly one record." }
+                };
+            },
+
+            async maybeSingle() {
+                const result = query.execute();
+
+                return {
+                    data: result.data[0] || null,
+                    error: result.data.length > 1
+                        ? { message: "Expected at most one record." }
+                        : null
+                };
+            }
+        };
+
+        return query;
+    }
+
+    return {
+        __store: store,
+        __queries: queryLog,
+
+        auth: {
+            async getSession() {
+                return {
+                    data: { session: { user } },
+                    error: null
+                };
+            },
+
+            async updateUser(attributes) {
+                Object.assign(user, attributes);
+                return { data: { user }, error: null };
+            }
+        },
+
+        from(table) {
+            return createQuery(table);
+        }
+    };
+}
 function createPage(options = {}) {
     const localStorage = options.localStorage || makeStorage();
     const sessionStorage = options.sessionStorage || makeStorage();
@@ -121,6 +334,23 @@ function createPage(options = {}) {
     };
     const windowListeners = new Map();
     const window = {
+        studentPortalSupabase: options.supabaseClient || createMockSupabaseClient(),
+        studentPortalProfile: options.studentPortalProfile || {
+            name: sessionStorage.getItem("studentName") || "",
+            department: "Electrical and Electronics Engineering",
+            semester: "7th Semester",
+            email: sessionStorage.getItem("studentEmail") || "",
+            registerNumber: "",
+            dateOfBirth: "",
+            gender: "",
+            phone: "",
+            section: "",
+            academicYear: "",
+            address: "",
+            guardianName: "",
+            guardianPhone: "",
+            interests: ""
+        },
         localStorage,
         crypto: webcrypto,
         TextEncoder,
@@ -165,148 +395,49 @@ function submit(element) {
     return element.listeners.submit({ preventDefault() {} });
 }
 
-test("registration and sign-in forms validate, remember, and establish a dashboard session", async function() {
-    const localStorage = makeStorage();
-    const sessionStorage = makeStorage();
-    const registerFields = [
-        makeElement("registerName"), makeElement("registerEmail"),
-        makeElement("registerPassword", { type: "password" }), makeElement("confirmPassword", { type: "password" })
-    ];
-    const registerIds = ["registerForm", "registerMessage", "registerButton", "registerButtonText"];
-    const registerPage = createPage({
-        path: "/register.html",
-        localStorage,
-        sessionStorage,
-        elementIds: registerIds.concat(registerFields.map(function(field) {
-            return { id: field.id, value: field.value, type: field.type };
-        }))
-    });
-    const registerForm = registerPage.elements.get("registerForm");
-    const registerName = registerPage.elements.get("registerName");
-    const registerEmail = registerPage.elements.get("registerEmail");
-    const registerPassword = registerPage.elements.get("registerPassword");
-    const confirmPassword = registerPage.elements.get("confirmPassword");
-    registerForm.reset = function() {
-        registerName.value = "";
-        registerEmail.value = "";
-        registerPassword.value = "";
-        confirmPassword.value = "";
-    };
+test("Supabase authentication module owns login, registration, and password reset", function() {
+    assert.match(supabaseAuthSource, /client\.auth\.signInWithPassword/);
+    assert.match(supabaseAuthSource, /EMAIL_PATTERN\.test\(email\)/);
+    assert.match(supabaseAuthSource, /password\.length\s*<\s*8/);
 
-    await submit(registerForm);
-    assert.match(registerPage.elements.get("registerMessage").textContent, /name/i);
-    assert.equal(localStorage.getItem("studentDemoAccounts"), null);
+    assert.match(supabaseAuthSource, /localStorage\.setItem\("rememberedEmail", email\)/);
+    assert.match(supabaseAuthSource, /localStorage\.removeItem\("rememberedEmail"\)/);
 
-    registerName.value = "Demo Student";
-    registerEmail.value = "demo.student@example.test";
-    registerPassword.value = "StrongDemoPass123!";
-    confirmPassword.value = "DifferentPass123!";
-    await submit(registerForm);
-    assert.match(registerPage.elements.get("registerMessage").textContent, /do not match/i);
-    assert.equal(localStorage.getItem("studentDemoAccounts"), null);
+    assert.match(supabaseAuthSource, /togglePassword\.addEventListener\("click"/);
+    assert.match(supabaseAuthSource, /client\.auth\.resetPasswordForEmail/);
+    assert.match(supabaseAuthSource, /client\.auth\.updateUser/);
 
-    confirmPassword.value = registerPassword.value;
-    await submit(registerForm);
-    assert.match(registerPage.elements.get("registerMessage").textContent, /account created/i);
-    assert.equal(JSON.parse(localStorage.getItem("studentDemoAccounts")).length, 1);
-    assert.equal(localStorage.getItem("studentDemoAccounts").includes("StrongDemoPass123!"), false);
+    assert.match(supabaseAuthSource, /client\.auth\.signUp/);
+    assert.match(supabaseAuthSource, /data:\s*\{\s*full_name:\s*name\s*\}/);
+    assert.match(supabaseAuthSource, /confirmInput\.value/);
 
-    registerName.value = "Demo Student";
-    registerEmail.value = "DEMO.STUDENT@example.test";
-    registerPassword.value = "StrongDemoPass123!";
-    confirmPassword.value = registerPassword.value;
-    await submit(registerForm);
-    assert.match(registerPage.elements.get("registerMessage").textContent, /already uses this email/i);
-
-    const loginPage = createPage({
-        path: "/index.html",
-        localStorage,
-        sessionStorage,
-        elementIds: [
-            "loginForm", "loginMessage", "email", "password", "loginButton", "loginButtonText", "togglePassword", "forgotPassword", "remember"
-        ]
-    });
-    const loginForm = loginPage.elements.get("loginForm");
-    const email = loginPage.elements.get("email");
-    const password = loginPage.elements.get("password");
-    const remember = loginPage.elements.get("remember");
-
-    email.value = "demo.student@example.test";
-    password.value = "IncorrectPass123!";
-    await submit(loginForm);
-    assert.match(loginPage.elements.get("loginMessage").textContent, /not recognized/i);
-    assert.equal(sessionStorage.getItem("studentLoggedIn"), null);
-
-    email.value = "DEMO.STUDENT@EXAMPLE.TEST";
-    password.value = "StrongDemoPass123!";
-    remember.checked = true;
-    await submit(loginForm);
-    assert.equal(sessionStorage.getItem("studentLoggedIn"), "true");
-    assert.equal(sessionStorage.getItem("studentEmail"), "demo.student@example.test");
-    assert.equal(sessionStorage.getItem("studentDemoAuthType"), "registered");
-    assert.equal(localStorage.getItem("rememberedEmail"), "demo.student@example.test");
-    assert.equal(loginPage.window.location.href, "dashboard.html");
-
-    const dashboard = createPage({ path: "/dashboard.html", localStorage, sessionStorage });
-    assert.equal(dashboard.window.location.href, "/dashboard.html", "registered session should pass dashboard guard");
-
-    vm.runInNewContext("logout()", dashboard.context);
-    assert.equal(dashboard.window.location.href, "index.html");
-    assert.equal(sessionStorage.getItem("studentLoggedIn"), null);
-    assert.equal(sessionStorage.getItem("studentDemoAuthType"), null);
-    assert.equal(localStorage.getItem("rememberedEmail"), "demo.student@example.test", "logout preserves remember-me email");
+    assert.doesNotMatch(pageScriptSource, /loginForm\.addEventListener/);
+    assert.doesNotMatch(pageScriptSource, /registerForm\.addEventListener/);
 });
 
-test("dashboard redirects without a session and sample credentials are rejected", async function() {
-    const guarded = createPage({ path: "/dashboard.html" });
-    assert.equal(guarded.window.location.href, "index.html");
+test("Supabase dashboard access requires a verified session and student profile", function() {
+    assert.match(supabaseAuthSource, /client\.auth\.getSession\(\)/);
+    assert.match(supabaseAuthSource, /if\s*\(!session\s*\|\|\s*!session\.user\)/);
+    assert.match(supabaseAuthSource, /window\.location\.replace\("index\.html"\)/);
 
-    const login = createPage({
-        elementIds: ["loginForm", "loginMessage", "email", "password", "togglePassword", "forgotPassword", "loginButton", "loginButtonText", "remember"]
-    });
-    const password = login.elements.get("password");
-    const email = login.elements.get("email");
-    const toggle = login.elements.get("togglePassword");
-    password.type = "password";
-    toggle.listeners.click();
-    assert.equal(password.type, "text");
-    toggle.listeners.click();
-    assert.equal(password.type, "password");
-    assert.equal(toggle.attributes["aria-label"], "Show password");
+    assert.match(supabaseAuthSource, /\.from\("student_profiles"\)/);
+    assert.match(supabaseAuthSource, /\.eq\("id",\s*user\.id\)/);
+    assert.match(supabaseAuthSource, /window\.studentPortalProfile\s*=\s*profileCache/);
 
-    let prevented = false;
-    login.elements.get("forgotPassword").listeners.click({ preventDefault() { prevented = true; } });
-    assert.equal(prevented, true);
-    assert.match(login.elements.get("loginMessage").textContent, /no reset email will be sent/i);
+    const sessionCheckPosition = supabaseAuthSource.indexOf("if (!session || !session.user)");
+    const compatibilityPosition = supabaseAuthSource.indexOf(
+        'sessionStorage.setItem("studentLoggedIn", "true")'
+    );
 
-    email.value = "bad address";
-    password.value = "not-a-valid-email-pass";
-    await submit(login.elements.get("loginForm"));
-    assert.match(login.elements.get("loginMessage").textContent, /valid email/i);
-    email.value = "student@gmail.com";
-    password.value = "short";
-    await submit(login.elements.get("loginForm"));
-    assert.match(login.elements.get("loginMessage").textContent, /at least 8 characters/i);
-    email.value = "student@gmail.com";
-    password.value = "student123";
-    await submit(login.elements.get("loginForm"));
-    assert.match(login.elements.get("loginMessage").textContent, /not recognized/i);
-    assert.equal(login.sessionStorage.getItem("studentLoggedIn"), null);
-    assert.equal(login.sessionStorage.getItem("studentDemoAuthType"), null);
-    assert.notEqual(login.window.location.href, "dashboard.html");
+    assert.ok(sessionCheckPosition >= 0, "Supabase session check must exist");
+    assert.ok(
+        compatibilityPosition > sessionCheckPosition,
+        "Compatibility values must be written after session verification"
+    );
 
-    const legacySampleSession = createPage({
-        path: "/dashboard.html",
-        sessionStorage: makeStorage([
-            ["studentLoggedIn", "true"],
-            ["studentEmail", "student@gmail.com"],
-            ["studentName", "Manoranjitham M"],
-            ["studentDemoAuthType", "sample"]
-        ])
-    });
-    assert.equal(legacySampleSession.window.location.href, "index.html");
+    assert.doesNotMatch(supabaseAuthSource, /studentDemoAccounts/);
+    assert.doesNotMatch(supabaseAuthSource, /studentDemoAuthType.*===.*"sample"/);
 });
-
 test("dashboard sections and existing feature hooks are still wired", function() {
     const sections = Array.from(dashboardSource.matchAll(/id="(dashboard|profile|marks|attendance|courses|assignments)"/g), function(match) {
         return match[1];
@@ -456,13 +587,10 @@ sections.forEach(function(section) {
     assert.equal(assignments[1].style.display, "none");
 });
 
-test("profile edits update the local account and keep the active session aligned", async function() {
+test("profile edits persist through Supabase and update the dashboard UI", async function() {
     const localStorage = makeStorage();
     const sessionStorage = makeStorage();
-    const accountSetup = createPage({ path: "/register.html", localStorage, sessionStorage });
-    const auth = accountSetup.window.StudentPortalDemoAuth;
-    await auth.registerAccount("Profile Student", "profile@example.test", "StrongDemoPass123!");
-    await auth.registerAccount("Other Student", "other@example.test", "OtherDemoPass123!");
+
     sessionStorage.setItem("studentLoggedIn", "true");
     sessionStorage.setItem("studentEmail", "profile@example.test");
     sessionStorage.setItem("studentName", "Profile Student");
@@ -472,29 +600,409 @@ test("profile edits update the local account and keep the active session aligned
         "profileEditor", "editProfileButton", "cancelProfileEdit", "profileUpdateStatus",
         "editStudentName", "editStudentDepartment", "editStudentSemester", "editStudentEmail",
         "studentName", "studentDepartment", "studentSemester", "studentEmail",
-        "sidebarStudentName", "sidebarStudentSemester", "profileInitials", "sidebarInitials", "welcomeName"
+        "sidebarStudentName", "sidebarStudentSemester", "profileInitials",
+        "sidebarInitials", "welcomeName"
     ];
-    const elementMap = new Map(ids.map(function(id) { return [id, makeElement(id)]; }));
+
+    const elementMap = new Map(
+        ids.map(function(id) {
+            return [id, makeElement(id)];
+        })
+    );
+
     const editor = elementMap.get("profileEditor");
     editor.reportValidity = function() { return true; };
-    const dashboard = createPage({ path: "/dashboard.html", localStorage, sessionStorage, elementMap });
+
+    const saveButton = makeElement("profileSaveButton");
+    editor.querySelector = function(selector) {
+        assert.equal(selector, 'button[type="submit"]');
+        return saveButton;
+    };
+
+    const profileUpdates = [];
+    const authUpdates = [];
+
+    const user = {
+        id: "profile-user-test-id",
+        email: "profile@example.test",
+        user_metadata: {}
+    };
+
+    const supabaseClient = {
+        auth: {
+            getSession: async function() {
+                return {
+                    data: {
+                        session: { user }
+                    },
+                    error: null
+                };
+            },
+
+            updateUser: async function(payload) {
+                authUpdates.push(payload);
+
+                if (payload.data) {
+                    user.user_metadata = {
+                        ...user.user_metadata,
+                        ...payload.data
+                    };
+                }
+
+                return {
+                    data: { user },
+                    error: null
+                };
+            }
+        },
+
+        from: function(table) {
+            assert.equal(table, "student_profiles");
+
+            return {
+                update: function(payload) {
+                    profileUpdates.push(payload);
+
+                    return {
+                        eq: async function(column, value) {
+                            assert.equal(column, "id");
+                            assert.equal(value, user.id);
+
+                            return { error: null };
+                        }
+                    };
+                }
+            };
+        }
+    };
+
+    const dashboard = createPage({
+        path: "/dashboard.html",
+        localStorage,
+        sessionStorage,
+        elementMap
+    });
+
+    // Supply the mocked Supabase client before the user submits the form.
+    dashboard.window.studentPortalSupabase = supabaseClient;
 
     elementMap.get("editStudentName").value = "Profile Student Updated";
     elementMap.get("editStudentDepartment").value = "Engineering";
     elementMap.get("editStudentSemester").value = "8th Semester";
-    elementMap.get("editStudentEmail").value = "other@example.test";
-    await editor.listeners.submit({ preventDefault() {} });
-    assert.match(elementMap.get("profileUpdateStatus").textContent, /another local demo account/i);
-    assert.equal(sessionStorage.getItem("studentEmail"), "profile@example.test");
+    elementMap.get("editStudentEmail").value = "profile@example.test";
 
-    elementMap.get("editStudentEmail").value = "updated-profile@example.test";
     await editor.listeners.submit({ preventDefault() {} });
-    assert.equal(sessionStorage.getItem("studentEmail"), "updated-profile@example.test");
-    assert.equal(sessionStorage.getItem("studentName"), "Profile Student Updated");
+
+    assert.equal(profileUpdates.length, 1);
+    assert.equal(profileUpdates[0].name, "Profile Student Updated");
+    assert.equal(profileUpdates[0].department, "Engineering");
+    assert.equal(profileUpdates[0].semester, "8th Semester");
+
+    assert.equal(authUpdates.length, 1);
+    assert.equal(authUpdates[0].data.full_name, "Profile Student Updated");
+
     assert.equal(elementMap.get("sidebarStudentName").textContent, "Profile Student Updated");
     assert.equal(elementMap.get("welcomeName").textContent, "Profile Student Updated");
     assert.equal(elementMap.get("studentDepartment").textContent, "Engineering");
     assert.equal(elementMap.get("studentSemester").textContent, "8th Semester");
-    assert.equal((await auth.verifyPassword("updated-profile@example.test", "StrongDemoPass123!")).ok, true);
-    assert.equal(dashboard.window.location.href, "/dashboard.html");
+
+    assert.match(
+        elementMap.get("profileUpdateStatus").textContent,
+        /profile saved to your account/i
+    );
+
+    // Route protection is tested separately; this test focuses on profile persistence.
+});
+
+
+
+// CRUD TESTS - FOUR ACADEMIC MODULES
+
+const crudElementIds = [
+    "marksEditorForm", "marksEditIndex", "marksSubjectInput",
+    "marksValueInput", "marksSaveButton", "marksCancelButton",
+    "marksEditorMessage",
+
+    "attendanceEditorForm", "attendanceEditIndex",
+    "attendanceSubjectInput", "attendanceTotalInput",
+    "attendancePresentInput", "attendanceSaveButton",
+    "attendanceCancelButton", "attendanceEditorMessage",
+
+    "coursesEditorForm", "coursesEditIndex", "courseCodeInput",
+    "courseNameInput", "courseInstructorInput",
+    "courseProgressInput", "courseSaveButton",
+    "courseCancelButton", "coursesEditorMessage",
+
+    "assignmentsEditorForm", "assignmentsEditIndex",
+    "assignmentTitleInput", "assignmentSubjectInput",
+    "assignmentDueDateInput", "assignmentStatusInput",
+    "assignmentSaveButton", "assignmentCancelButton",
+    "assignmentsEditorMessage"
+];
+
+function createCrudDashboard() {
+    const sessionStorage = makeStorage();
+
+    sessionStorage.setItem("studentLoggedIn", "true");
+    sessionStorage.setItem("studentEmail", "crud@example.test");
+    sessionStorage.setItem("studentName", "CRUD Test Student");
+    sessionStorage.setItem("studentDemoAuthType", "registered");
+
+    return createPage({
+        path: "/dashboard.html",
+        sessionStorage,
+        elementIds: crudElementIds
+    });
+}
+
+async function settleCrudInitialization() {
+    for (let index = 0; index < 12; index += 1) {
+        await Promise.resolve();
+    }
+}
+
+async function submitCrudForm(page, formId) {
+    const form = page.elements.get(formId);
+
+    assert.ok(form, "Form exists: " + formId);
+    assert.equal(typeof form.listeners.submit, "function",
+        "Submit handler exists: " + formId);
+
+    await form.listeners.submit({ preventDefault() {} });
+    await settleCrudInitialization();
+}
+
+function assertOwnershipFilter(page, table, recordId) {
+    const queries = page.window.studentPortalSupabase.__queries;
+    const updateQuery = queries.find(query =>
+        query.table === table && query.operation === "update"
+    );
+
+    assert.ok(updateQuery, "An update query was executed for " + table);
+
+    assert.deepEqual(updateQuery.filters, [
+        { field: "id", value: recordId },
+        { field: "user_id", value: "test-user-001" }
+    ]);
+}
+
+test("Marks CRUD creates and updates records with ownership filtering", async function() {
+    const page = createCrudDashboard();
+    await settleCrudInitialization();
+
+    const elements = page.elements;
+    const store = page.window.studentPortalSupabase.__store;
+
+    elements.get("marksSubjectInput").value = "Power Systems";
+    elements.get("marksValueInput").value = "87.5";
+
+    await submitCrudForm(page, "marksEditorForm");
+
+    assert.equal(store.student_marks.length, 1);
+    assert.equal(store.student_marks[0].user_id, "test-user-001");
+    assert.equal(store.student_marks[0].subject, "Power Systems");
+    assert.equal(Number(store.student_marks[0].marks), 87.5);
+
+    const record = store.student_marks[0];
+
+    elements.get("marksEditIndex").value = record.id;
+    elements.get("marksSubjectInput").value = "Advanced Power Systems";
+    elements.get("marksValueInput").value = "91";
+
+    await submitCrudForm(page, "marksEditorForm");
+
+    assert.equal(store.student_marks.length, 1);
+    assert.equal(record.subject, "Advanced Power Systems");
+    assert.equal(Number(record.marks), 91);
+    assertOwnershipFilter(page, "student_marks", record.id);
+});
+
+test("Marks validation rejects values outside the permitted range", async function() {
+    const page = createCrudDashboard();
+    await settleCrudInitialization();
+
+    page.elements.get("marksSubjectInput").value = "Power Systems";
+    page.elements.get("marksValueInput").value = "120";
+
+    await submitCrudForm(page, "marksEditorForm");
+
+    assert.equal(
+        page.window.studentPortalSupabase.__store.student_marks.length,
+        0
+    );
+    assert.match(
+        page.elements.get("marksEditorMessage").textContent,
+        /between 0 and 100/i
+    );
+});
+
+test("Attendance CRUD creates and updates records with ownership filtering", async function() {
+    const page = createCrudDashboard();
+    await settleCrudInitialization();
+
+    const elements = page.elements;
+    const store = page.window.studentPortalSupabase.__store;
+
+    elements.get("attendanceSubjectInput").value = "Electrical Machines";
+    elements.get("attendanceTotalInput").value = "40";
+    elements.get("attendancePresentInput").value = "35";
+
+    await submitCrudForm(page, "attendanceEditorForm");
+
+    assert.equal(store.student_attendance.length, 1);
+    assert.equal(store.student_attendance[0].user_id, "test-user-001");
+    assert.equal(store.student_attendance[0].subject, "Electrical Machines");
+    assert.equal(store.student_attendance[0].total_classes, 40);
+    assert.equal(store.student_attendance[0].present_classes, 35);
+
+    const record = store.student_attendance[0];
+
+    elements.get("attendanceEditIndex").value = record.id;
+    elements.get("attendanceSubjectInput").value = "Electrical Machines II";
+    elements.get("attendanceTotalInput").value = "45";
+    elements.get("attendancePresentInput").value = "42";
+
+    await submitCrudForm(page, "attendanceEditorForm");
+
+    assert.equal(store.student_attendance.length, 1);
+    assert.equal(record.subject, "Electrical Machines II");
+    assert.equal(record.total_classes, 45);
+    assert.equal(record.present_classes, 42);
+    assertOwnershipFilter(page, "student_attendance", record.id);
+});
+
+test("Attendance validation rejects present classes exceeding total classes", async function() {
+    const page = createCrudDashboard();
+    await settleCrudInitialization();
+
+    page.elements.get("attendanceSubjectInput").value = "Electrical Machines";
+    page.elements.get("attendanceTotalInput").value = "5";
+    page.elements.get("attendancePresentInput").value = "6";
+
+    await submitCrudForm(page, "attendanceEditorForm");
+
+    assert.equal(
+        page.window.studentPortalSupabase.__store.student_attendance.length,
+        0
+    );
+    assert.match(
+        page.elements.get("attendanceEditorMessage").textContent,
+        /present classes cannot exceed total classes/i
+    );
+});
+
+test("Courses CRUD creates and updates records with ownership filtering", async function() {
+    const page = createCrudDashboard();
+    await settleCrudInitialization();
+
+    const elements = page.elements;
+    const store = page.window.studentPortalSupabase.__store;
+
+    elements.get("courseCodeInput").value = "EE701";
+    elements.get("courseNameInput").value = "Power Electronics";
+    elements.get("courseInstructorInput").value = "Dr. Kumar";
+    elements.get("courseProgressInput").value = "60";
+
+    await submitCrudForm(page, "coursesEditorForm");
+
+    assert.equal(store.student_courses.length, 1);
+    assert.equal(store.student_courses[0].user_id, "test-user-001");
+    assert.equal(store.student_courses[0].course_code, "EE701");
+    assert.equal(store.student_courses[0].progress, 60);
+
+    const record = store.student_courses[0];
+
+    elements.get("coursesEditIndex").value = String(record.id);
+    elements.get("courseCodeInput").value = "EE702";
+    elements.get("courseNameInput").value = "Advanced Power Electronics";
+    elements.get("courseInstructorInput").value = "Dr. Ravi";
+    elements.get("courseProgressInput").value = "75";
+
+    await submitCrudForm(page, "coursesEditorForm");
+
+    assert.equal(store.student_courses.length, 1);
+    assert.equal(record.course_code, "EE702");
+    assert.equal(record.course_name, "Advanced Power Electronics");
+    assert.equal(record.instructor, "Dr. Ravi");
+    assert.equal(record.progress, 75);
+    assertOwnershipFilter(page, "student_courses", record.id);
+});
+
+test("Courses validation rejects progress outside the permitted range", async function() {
+    const page = createCrudDashboard();
+    await settleCrudInitialization();
+
+    page.elements.get("courseCodeInput").value = "EE701";
+    page.elements.get("courseNameInput").value = "Power Electronics";
+    page.elements.get("courseInstructorInput").value = "Dr. Kumar";
+    page.elements.get("courseProgressInput").value = "101";
+
+    await submitCrudForm(page, "coursesEditorForm");
+
+    assert.equal(
+        page.window.studentPortalSupabase.__store.student_courses.length,
+        0
+    );
+    assert.match(
+        page.elements.get("coursesEditorMessage").textContent,
+        /progress from 0 to 100/i
+    );
+});
+
+test("Assignments CRUD creates and updates records with ownership filtering", async function() {
+    const page = createCrudDashboard();
+    await settleCrudInitialization();
+
+    const elements = page.elements;
+    const store = page.window.studentPortalSupabase.__store;
+
+    elements.get("assignmentTitleInput").value = "Power Electronics Report";
+    elements.get("assignmentSubjectInput").value = "Power Electronics";
+    elements.get("assignmentDueDateInput").value = "2026-12-01";
+    elements.get("assignmentStatusInput").value = "Pending";
+
+    await submitCrudForm(page, "assignmentsEditorForm");
+
+    assert.equal(store.student_assignments.length, 1);
+    assert.equal(store.student_assignments[0].user_id, "test-user-001");
+    assert.equal(store.student_assignments[0].title, "Power Electronics Report");
+    assert.equal(store.student_assignments[0].status, "Pending");
+
+    const record = store.student_assignments[0];
+
+    elements.get("assignmentsEditIndex").value = String(record.id);
+    elements.get("assignmentTitleInput").value = "Updated Power Electronics Report";
+    elements.get("assignmentSubjectInput").value = "Advanced Power Electronics";
+    elements.get("assignmentDueDateInput").value = "2026-12-15";
+    elements.get("assignmentStatusInput").value = "Completed";
+
+    await submitCrudForm(page, "assignmentsEditorForm");
+
+    assert.equal(store.student_assignments.length, 1);
+    assert.equal(record.title, "Updated Power Electronics Report");
+    assert.equal(record.subject, "Advanced Power Electronics");
+    assert.equal(record.due_date, "2026-12-15");
+    assert.equal(record.status, "Completed");
+    assertOwnershipFilter(page, "student_assignments", record.id);
+});
+
+test("Assignments validation rejects unsupported status values", async function() {
+    const page = createCrudDashboard();
+    await settleCrudInitialization();
+
+    page.elements.get("assignmentTitleInput").value = "Test Assignment";
+    page.elements.get("assignmentSubjectInput").value = "Power Electronics";
+    page.elements.get("assignmentDueDateInput").value = "2026-12-01";
+    page.elements.get("assignmentStatusInput").value = "Unknown";
+
+    await submitCrudForm(page, "assignmentsEditorForm");
+
+    assert.equal(
+        page.window.studentPortalSupabase.__store.student_assignments.length,
+        0
+    );
+    assert.match(
+        page.elements.get("assignmentsEditorMessage").textContent,
+        /complete all fields with valid values/i
+    );
 });

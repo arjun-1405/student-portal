@@ -1,4 +1,4 @@
-/* Local demo account helpers. This is client-side convenience, not authentication security. */
+/* Local account helpers. This is client-side convenience, not authentication security. */
 (function(root) {
     "use strict";
 

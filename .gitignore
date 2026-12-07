@@ -11,3 +11,18 @@ backups/
 # Local environment files
 .env.*
 !.env.example
+# Temporary development files
+dashboard-refresh-temp/
+reconciliation-backups/
+
+# Timestamped recovery files
+*.before-*
+*.bak
+*.tmp
+
+# Local deployment package
+student-portal-netlify-deploy/
+
+# Local candidate and promotion backups
+student-portal-supabase-phase1/
+student-portal-promotion-backup-*/

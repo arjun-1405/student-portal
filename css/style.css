@@ -4309,3 +4309,23 @@ body.dark-mode .dashboard-empty-state {
 #attendanceEditorCard[hidden] {
     display: none !important;
 }
+
+/* MARKS EDITOR BUTTON LAYOUT */
+#marks .marks-editor-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 14px;
+}
+
+#marks .marks-editor-actions .btn {
+    min-height: 46px;
+    padding: 10px 18px;
+}
+
+@media (max-width: 480px) {
+    #marks .marks-editor-actions {
+        gap: 10px;
+    }
+}
